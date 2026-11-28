@@ -360,9 +360,14 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
 - The "Health Connect" file has every app's records, so a phone and a watch counting the same walk are both in it.
   For today, only this one is there.
 
-The bot uses the Samsung Health file when there is one. From a Health Connect file it counts only the watch's rows,
-the ones on whole minutes, and only when the file also has phone rows. Today's count is replaced when the Samsung
-Health file arrives.
+The bot uses the Samsung Health file when there is one. From a Health Connect file:
+- When many rows appear twice (same time, same count), it counts each once.
+- Otherwise, if the file has both whole-minute rows (the watch) and rows at other seconds (the phone), it counts only
+  the watch's rows.
+
+That is usually within a few percent of Samsung Health's own count. Today's number is replaced by the exact one when
+the Samsung Health file arrives. The cleaner fix is in Health Sync: don't sync steps from Health Connect to Google
+Drive, only from Samsung Health.
 
 **History.** Every synced day is kept in `data/healthdb.json`. Ask about trends: "How has my sleep changed this year?" or "Average steps per month since March?"
 

@@ -200,16 +200,27 @@ export function sleepNight(rows: Row[], day: string): SleepSummary | null {
 }
 
 /**
- * Steps in one daily file. Health Sync's "Health Connect" step files hold every app's records, so a watch and a
- * phone both counting the same walk add up to far too many: the watch (via Samsung Health) writes rows on whole
- * minutes, the phone at other seconds. When a Health Connect file has both kinds, only the whole-minute rows are
- * counted, which matches Samsung Health's own file for the day. "Samsung Health" files are summed as they are.
+ * Steps in one daily file. "Samsung Health" files count each step once and are summed as they are. Health Sync's
+ * "Health Connect" files hold every app's records, so the same steps come in twice, in one of two layouts seen so far:
+ * - each record written twice, with the same time and count: every identical row is counted once;
+ * - otherwise, the watch (via Samsung Health) on whole minutes and the phone at other seconds: when both kinds are
+ *   there, only the whole-minute rows are counted.
+ * Checked against Samsung Health's own files: usually within a few percent.
  */
 export function countSteps(rows: Row[], healthConnect: boolean): number {
   const steps = (rs: Row[]) => rs.map((r) => num(r.Steps)).filter((n) => n > 0).reduce((a, b) => a + b, 0);
   if (!healthConnect) return steps(rows);
-  const wholeMinute = rows.filter((r) => /:00$/.test(String(r.Date ?? '').trim()));
-  return wholeMinute.length && wholeMinute.length < rows.length ? steps(wholeMinute) : steps(rows);
+  const seen = new Set<string>();
+  const unique = rows.filter((r) => {
+    const key = `${String(r.Date ?? '').trim()}|${String(r.Steps ?? '').trim()}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  // Many identical rows: the file has each record twice.
+  if (rows.length - unique.length >= rows.length * 0.2) return steps(unique);
+  const wholeMinute = unique.filter((r) => /:00$/.test(String(r.Date ?? '').trim()));
+  return wholeMinute.length && wholeMinute.length < unique.length ? steps(wholeMinute) : steps(unique);
 }
 
 export function energy(row: Row | undefined): Energy | null {
