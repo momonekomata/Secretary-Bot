@@ -63,6 +63,11 @@ export const config = {
     mode: (process.env.TELEGRAM_MODE ?? 'polling') as 'polling' | 'webhook',
     webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET ?? '',
     allowedUsers: list('TELEGRAM_ALLOWED_USERS'),
+    /**
+     * Bot API address. Change it only to go through a relay (e.g. a reverse proxy on a server reached over
+     * Tailscale) when your internet connection to api.telegram.org is unreliable.
+     */
+    apiUrl: (process.env.TELEGRAM_API_URL ?? '').trim().replace(/\/$/, '') || 'https://api.telegram.org',
   },
   line: {
     channelSecret: process.env.LINE_CHANNEL_SECRET ?? '',

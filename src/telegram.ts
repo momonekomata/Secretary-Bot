@@ -81,8 +81,9 @@ export class Telegram implements Channel {
     private readonly secretary: Secretary,
     private readonly log: (...a: unknown[]) => void = console.log,
   ) {
-    this.api = `https://api.telegram.org/bot${cfg.token}`;
-    this.fileApi = `https://api.telegram.org/file/bot${cfg.token}`;
+    const base = cfg.apiUrl || 'https://api.telegram.org';
+    this.api = `${base}/bot${cfg.token}`;
+    this.fileApi = `${base}/file/bot${cfg.token}`;
   }
 
   private async call<T>(method: string, body: unknown): Promise<T> {

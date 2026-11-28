@@ -234,9 +234,22 @@ export class Hermes {
     return text ? JSON.parse(text) : {};
   }
 
+  /** Waits between tries when a message to the chat fails (the chat app's API can be briefly unreachable). */
+  static readonly RETRY_MS = [5_000, 15_000, 30_000, 60_000, 120_000];
+
   private async notify(chatKey: string, text: string, buttons?: Button[][]) {
     if (!this.sendFn) return;
-    await this.sendFn(chatKey, text, buttons).catch((e) => this.opts.log?.('Hermes message failed:', (e as Error).message));
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.sendFn(chatKey, text, buttons);
+        return;
+      } catch (e) {
+        const delay = Hermes.RETRY_MS[attempt];
+        this.opts.log?.(`Hermes message failed (try ${attempt + 1}):`, (e as Error).message);
+        if (delay === undefined) return;
+        await this.wait(delay);
+      }
+    }
   }
 
   /** Follows a run to the end: approval requests become buttons, the answer becomes a message. */

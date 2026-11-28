@@ -577,6 +577,7 @@ Edit `data/.env` on the NAS, then restart the container. Only the first group is
 | `LOG_RETENTION_DAYS` | `30` | Days of usage log kept before archiving |
 | `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `LINE_ALLOWED_USERS` | — | LINE (optional) |
 | `PUBLIC_URL` | — | Public address, needed for LINE and LINE file links |
+| `TELEGRAM_API_URL` | `https://api.telegram.org` | A relay to Telegram, for when your internet connection to it is unreliable |
 | `HERMES_URL` / `HERMES_API_KEY` | off | Hermes Agent's API server and its `API_SERVER_KEY` (see [Hermes](#20-hermes-tasks-on-your-server)) |
 
 ---
@@ -609,6 +610,7 @@ Edit `data/.env` on the NAS, then restart the container. Only the first group is
 | A slip or food was logged wrong | Tell it ("that was rent, not transfer"), or use `/budget edit`, `/budget remove`, `/food remove`. |
 | Health import shows 0 days | Send the import report to the developer; it lists the columns found in each file. |
 | It's "typing" for a long time | Big jobs (health import, email scan, long research) take a minute or two; `/healthimport status` shows import progress. |
+| Photos fail, or "Telegram poll error: fetch failed" / "Connect Timeout" in the log | The connection to api.telegram.org is stalling (some internet providers do this). Run a reverse proxy to `https://api.telegram.org` on a server that reaches it well, with its access log off, and set `TELEGRAM_API_URL` to it. |
 | "I couldn't reach Hermes" | `/status` shows the Hermes line. Check the server is on and that `HERMES_URL` and `HERMES_API_KEY` match Hermes's API server. |
 
 ---

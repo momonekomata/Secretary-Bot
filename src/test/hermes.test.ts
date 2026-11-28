@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Agent } from '../agent';
 import { Briefings } from '../briefings';
 import { Secretary } from '../channel';
@@ -6,6 +6,7 @@ import { runCommand, type Button } from '../commands';
 import { Hermes, hermesCommand, withProposals } from '../hermes';
 import type { Provider, TurnRequest } from '../llm/types';
 import { Store } from '../store';
+import { Telegram } from '../telegram';
 import { runTool, toolSpecs } from '../tools';
 import { NOW, testConfig } from './helpers';
 
@@ -61,6 +62,21 @@ function makeHermes(statuses: Parameters<typeof fakeHermes>[0], opts: { startSta
 }
 
 const settle = (h: Hermes) => Promise.all([...h.watching]);
+
+describe('Telegram relay', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('sends Bot API calls to TELEGRAM_API_URL when set, else to api.telegram.org', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+      urls.push(String(input));
+      return Response.json({ ok: true, result: {} });
+    });
+    await new Telegram({ ...testConfig().telegram, token: 't', apiUrl: 'http://relay.test:8081' }, {} as never, () => undefined).send('1', 'hi');
+    await new Telegram({ ...testConfig().telegram, token: 't', apiUrl: '' }, {} as never, () => undefined).send('1', 'hi');
+    expect(urls).toEqual(['http://relay.test:8081/bott/sendMessage', 'https://api.telegram.org/bott/sendMessage']);
+  });
+});
 
 describe('Hermes', () => {
   it('is off without a URL and key: no tool, and /hermes says how to connect it', async () => {
@@ -155,6 +171,23 @@ describe('Hermes', () => {
     expect(calls.find((c) => c.path === '/v1/runs/run_1/approval')?.body).toEqual({ request_id: 'p1', execution_generation: 1, choice: 'once' });
     expect(sent.filter((s) => s.text.includes('Hermes wants to run'))).toHaveLength(1); // asked once, not on every check
     expect(sent.at(-1)?.text).toBe('🛠️ Hermes finished #1:\n\nRestarted.');
+  });
+
+  it('keeps trying to deliver the answer when the chat app is briefly unreachable', async () => {
+    const api = fakeHermes([{ status: 'completed', output: 'Done.' }]);
+    const waits: number[] = [];
+    const hermes = new Hermes({ url: URL_, key: KEY, fetch: api.fetchFn, wait: (ms) => (waits.push(ms), new Promise((r) => setTimeout(r, 0))) });
+    let tries = 0;
+    const sent: string[] = [];
+    hermes.setSender(async (_c, text) => {
+      if (++tries < 3) throw new Error('fetch failed');
+      sent.push(text);
+    });
+    await hermes.start('telegram:1', 'x');
+    await settle(hermes);
+    expect(tries).toBe(3);
+    expect(sent).toEqual(['🛠️ Hermes finished #1:\n\nDone.']);
+    expect(waits.filter((ms) => ms >= 5000)).toEqual([5000, 15000]);
   });
 
   it('reports a failed run and an unreachable Hermes', async () => {
