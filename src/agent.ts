@@ -4,6 +4,7 @@ import type { Google } from './google';
 import type { ImageInput, Provider, ToolSpec } from './llm/types';
 import { characterPrompt, isBirthday, type Character } from './character';
 import type { Pictures } from './pictures';
+import type { Hermes } from './hermes';
 import { lessonsNote } from './lessons';
 import { HealthData, HealthDb } from './healthdb';
 import { t } from './i18n';
@@ -147,7 +148,19 @@ export class Agent {
 
   setPictures(p: Pictures | null) {
     this.pictures = p;
-    this.tools = toolSpecs({ wanikani: !!this.cfg.wanikaniToken, google: this.google, maps: !!this.maps, pictures: !!p?.available });
+    this.refreshTools();
+  }
+
+  /** Hermes Agent on the user's server (set once at start when HERMES_URL and HERMES_API_KEY are set). */
+  hermes: Hermes | null = null;
+
+  setHermes(h: Hermes | null) {
+    this.hermes = h;
+    this.refreshTools();
+  }
+
+  private refreshTools() {
+    this.tools = toolSpecs({ wanikani: !!this.cfg.wanikaniToken, google: this.google, maps: !!this.maps, pictures: !!this.pictures?.available, hermes: !!this.hermes?.available });
   }
 
   // --- settings ---
@@ -385,6 +398,7 @@ export class Agent {
           pictures: this.pictures,
           turnImages: input.images,
           botName: this.botName,
+          hermes: this.hermes,
         }),
       onUsage: (u) => this.recordUsage(u, kind),
     });

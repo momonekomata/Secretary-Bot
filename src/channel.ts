@@ -8,6 +8,7 @@ import type { Briefings } from './briefings';
 import { runCommand, SLOW_COMMANDS, type Button, type CommandReply } from './commands';
 import type { Config } from './config';
 import type { GenerateContent } from './llm/gemini';
+import { withProposals } from './hermes';
 import type { Store } from './store';
 import { joinSpeech, splitLanguages, styleRejected, trimSilence, wav, voiceName, modelUnavailable, type SpeechLang, speakable, synthesize, toGeminiAudio, TTS_MODELS, type Speech } from './audio';
 import { fileToInput, UserFacingError } from './documents';
@@ -149,12 +150,16 @@ export class Secretary {
   /** Returns the reply to send, or null to stay silent. */
   async handle(m: IncomingMessage): Promise<CommandReply | null> {
     try {
-      const reply = await this.route(m);
+      let reply = await this.route(m);
       // Pictures the AI drew during this reply go out with it.
       const drawn = this.agent.pictures?.take(m.chatKey) ?? [];
-      if (!drawn.length) return reply;
-      const base = reply ?? { text: '' };
-      return { ...base, pictures: [...(base.pictures ?? []), ...drawn], buttons: base.buttons ?? [[{ label: t('⭐ Use as my look', '⭐ ใช้เป็นลุคของฉัน'), command: '/draw look' }]] };
+      if (drawn.length) {
+        const base = reply ?? { text: '' };
+        reply = { ...base, pictures: [...(base.pictures ?? []), ...drawn], buttons: base.buttons ?? [[{ label: t('⭐ Use as my look', '⭐ ใช้เป็นลุคของฉัน'), command: '/draw look' }]] };
+      }
+      // Tasks the AI prepared for Hermes wait for the user's tap.
+      const proposed = this.agent.hermes?.take(m.chatKey) ?? [];
+      return proposed.length ? withProposals(reply ?? { text: '' }, proposed) : reply;
     } catch (e) {
       // A spending cap is an answer, not an error.
       if (e instanceof BudgetExceeded) return { text: e.message };

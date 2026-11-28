@@ -27,6 +27,7 @@ import { formatReport, healthImport, importFromDrive } from './samsungexport';
 import type { LimitScope, Store } from './store';
 import { geocode } from './weather';
 import { t } from './i18n';
+import { hermesCommand } from './hermes';
 
 export interface Button {
   label: string;
@@ -111,7 +112,7 @@ export interface CommandContext {
 }
 
 /** Commands that call an AI or an outside API: channels show "typing…" while they run. */
-export const SLOW_COMMANDS = new Set(['/review', '/health', '/healthimport', '/kanji', '/word', '/forecast', '/roleplay', '/news', '/brief', '/weather', '/weekend', '/status', '/calendar', '/inbox', '/mail', '/drive', '/gtask', '/gdone', '/setcity', '/places', '/say', '/budget', '/money', '/voices', '/voicestyle', '/style', '/healthconnect', '/draw', '/picture', '/quiz']);
+export const SLOW_COMMANDS = new Set(['/review', '/health', '/healthimport', '/kanji', '/word', '/forecast', '/roleplay', '/news', '/brief', '/weather', '/weekend', '/status', '/calendar', '/inbox', '/mail', '/drive', '/gtask', '/gdone', '/setcity', '/places', '/say', '/budget', '/money', '/voices', '/voicestyle', '/style', '/healthconnect', '/draw', '/picture', '/quiz', '/hermes']);
 
 /** The /help text, in the current language. */
 export function helpText(): string {
@@ -140,6 +141,7 @@ export function helpText(): string {
       '💰 การเงิน: ส่งสลิปหรือบอกว่าใช้เงินไปกับอะไร; /budget ดูยอดเดือนนี้, /budget set 20000 ตั้งงบประมาณ, /budget scan อ่านจากอีเมล',
     ),
     t('📌 Preferences: /prefs (e.g. /prefs add Always reply in Thai), kept across personalities and updates', '📌 สิ่งที่ให้ทำเสมอ: /prefs (เช่น /prefs add Always reply in Thai) ยังอยู่แม้เปลี่ยนบุคลิกหรืออัปเดต'),
+    t('🛠️ Server: /hermes <task> hands a job to Hermes, the agent on your server (commands, Docker, code); ask me and I prepare one for you to send', '🛠️ เซิร์ฟเวอร์: /hermes <งาน> ส่งงานให้ Hermes เอเจนต์บนเซิร์ฟเวอร์ของคุณ (คำสั่ง Docker โค้ด) หรือขอฉัน แล้วฉันจะเตรียมงานให้กดส่ง'),
     t('💾 Your data: /export (food, weight, health history, memories and settings as a .zip)', '💾 ข้อมูลของคุณ: /export (อาหาร น้ำหนัก ประวัติสุขภาพ ความจำ และการตั้งค่า เป็นไฟล์ .zip)'),
     t(
       '⚙️ Settings: /settings (AI model, thinking effort, voice translation), /limit (daily spending caps in USD), /stats, /status, /cleanup',
@@ -381,6 +383,8 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
         return { text: t('Conversation cleared. I still keep your saved memories, to-dos and reminders.', 'ล้างบทสนทนาแล้ว ความจำที่บันทึกไว้ สิ่งที่ต้องทำ และการแจ้งเตือนยังอยู่ครบ') };
       case '/id':
         return { text: t(`Your user id: ${ctx.userId}\nThis chat: ${chatKey}`, `ไอดีผู้ใช้ของคุณ: ${ctx.userId}\nแชทนี้: ${chatKey}`) };
+      case '/hermes':
+        return hermesCommand(agent.hermes, chatKey, arg);
 
       // --- settings ---
       case '/settings':

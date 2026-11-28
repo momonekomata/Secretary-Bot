@@ -1,0 +1,214 @@
+import { describe, expect, it } from 'vitest';
+import { Agent } from '../agent';
+import { Briefings } from '../briefings';
+import { Secretary } from '../channel';
+import { runCommand, type Button } from '../commands';
+import { Hermes, hermesCommand, withProposals } from '../hermes';
+import type { Provider, TurnRequest } from '../llm/types';
+import { Store } from '../store';
+import { runTool, toolSpecs } from '../tools';
+import { NOW, testConfig } from './helpers';
+
+const URL_ = 'http://hermes.test:8642';
+const KEY = 'test-key-0123456789abcdef';
+
+interface Call {
+  method: string;
+  path: string;
+  auth: string | null;
+  body: unknown;
+}
+
+/**
+ * A fake Hermes API server: POST /v1/runs starts a run, each GET returns the next scripted status (the last one
+ * repeats), or what `statuses` returns when it's a function of the calls so far.
+ */
+function fakeHermes(statuses: unknown[] | ((calls: Call[]) => unknown), opts: { startStatus?: number } = {}) {
+  const calls: Call[] = [];
+  const next = () => (typeof statuses === 'function' ? statuses(calls) : statuses.length > 1 ? statuses.shift() : statuses[0]);
+  const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const call: Call = {
+      method: init?.method ?? 'GET',
+      path: url.pathname,
+      auth: new Headers(init?.headers).get('authorization'),
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    };
+    calls.push(call);
+    if (call.method === 'POST' && call.path === '/v1/runs') {
+      return opts.startStatus ? Response.json({ error: { message: 'nope' } }, { status: opts.startStatus }) : Response.json({ run_id: 'run_1', status: 'started' }, { status: 202 });
+    }
+    if (call.method === 'GET' && call.path === '/v1/runs/run_1') return Response.json(next());
+    if (call.method === 'POST' && call.path.endsWith('/approval')) return Response.json({ status: 'resolved' });
+    if (call.method === 'POST' && call.path.endsWith('/stop')) return Response.json({ status: 'stopping' });
+    if (call.path === '/v1/models') return Response.json({ data: [] });
+    return new Response('not found', { status: 404 });
+  }) as typeof fetch;
+  return { fetchFn, calls };
+}
+
+function makeHermes(statuses: Parameters<typeof fakeHermes>[0], opts: { startStatus?: number; now?: () => number } = {}) {
+  const api = fakeHermes(statuses, opts);
+  const sent: { chatKey: string; text: string; buttons?: Button[][] }[] = [];
+  const done: { chatKey: string; task: string; output: string }[] = [];
+  // Checks run back to back, but yield to the test in between.
+  const hermes = new Hermes({ url: URL_, key: KEY, fetch: api.fetchFn, wait: () => new Promise((r) => setTimeout(r, 0)), now: opts.now });
+  hermes.setSender(
+    async (chatKey, text, buttons) => void sent.push({ chatKey, text, buttons }),
+    (chatKey, task, output) => void done.push({ chatKey, task, output }),
+  );
+  return { hermes, sent, done, calls: api.calls };
+}
+
+const settle = (h: Hermes) => Promise.all([...h.watching]);
+
+describe('Hermes', () => {
+  it('is off without a URL and key: no tool, and /hermes says how to connect it', async () => {
+    expect(new Hermes({ url: '', key: '' }).available).toBe(false);
+    expect(toolSpecs({ wanikani: false, google: null, maps: false }).some((t) => t.name === 'ask_hermes')).toBe(false);
+    expect(toolSpecs({ wanikani: false, google: null, maps: false, hermes: true }).some((t) => t.name === 'ask_hermes')).toBe(true);
+    expect((await hermesCommand(null, 'telegram:1', 'check disk')).text).toMatch(/HERMES_URL/);
+  });
+
+  it('the AI only prepares a task: nothing reaches Hermes until the user taps Send', async () => {
+    const { hermes, calls } = makeHermes([{ status: 'completed', output: 'ok' }]);
+    const r = await runTool('ask_hermes', { task: 'Check free disk space' }, { chatKey: 'telegram:1', store: new Store(null), cfg: testConfig(), google: null, hermes });
+    expect(r.isError).toBeFalsy();
+    expect(r.content).toMatch(/nothing has run yet/);
+    expect(calls).toEqual([]);
+    const [job] = hermes.take('telegram:1');
+    expect(job).toMatchObject({ id: 1, task: 'Check free disk space', state: 'proposed' });
+    expect(hermes.take('telegram:1')).toEqual([]);
+  });
+
+  it('shows prepared tasks under the reply with Send and Cancel buttons', () => {
+    const h = new Hermes({ url: URL_, key: KEY });
+    const job = h.propose('telegram:1', 'Restart the uptime container')!;
+    const reply = withProposals({ text: "I've prepared it.", buttons: [[{ label: 'x', command: '/x' }]] }, [job]);
+    expect(reply.text).toContain('Task for Hermes (#1): Restart the uptime container');
+    expect(reply.text).toContain('Nothing runs until you tap Send.');
+    expect(reply.buttons).toEqual([
+      [{ label: 'x', command: '/x' }],
+      [
+        { label: '▶️ Send #1 to Hermes', command: '/hermes go 1' },
+        { label: '✖️ Cancel', command: '/hermes cancel 1' },
+      ],
+    ]);
+  });
+
+  it('sends a task with the key, then messages the answer and records it', async () => {
+    const { hermes, sent, done, calls } = makeHermes([{ status: 'running', session_id: 's1' }, { status: 'completed', output: 'Disk is 12% full.', session_id: 's1' }]);
+    const job = hermes.propose('telegram:1', 'Check free disk space')!;
+    hermes.take('telegram:1');
+    expect(await hermes.start('telegram:1', job.id)).toMatch(/Sent to Hermes \(#1\)/);
+    await settle(hermes);
+    const start = calls[0];
+    expect(start).toMatchObject({ method: 'POST', path: '/v1/runs', auth: `Bearer ${KEY}` });
+    expect((start.body as { input: string }).input).toMatch(/^Check free disk space\n\n\(Sent from the user's Secretary Bot chat/);
+    expect(sent).toEqual([{ chatKey: 'telegram:1', text: '🛠️ Hermes finished #1:\n\nDisk is 12% full.', buttons: undefined }]);
+    expect(done).toEqual([{ chatKey: 'telegram:1', task: 'Check free disk space', output: 'Disk is 12% full.' }]);
+    // A second task soon after continues the same Hermes conversation.
+    await hermes.start('telegram:1', 'And the memory?');
+    await settle(hermes);
+    expect(calls.filter((c) => c.method === 'POST' && c.path === '/v1/runs')[1].body).toMatchObject({ session_id: 's1' });
+  });
+
+  it('cannot send a task twice, after Cancel, or from another chat', async () => {
+    const { hermes } = makeHermes([{ status: 'completed', output: 'ok' }]);
+    const a = hermes.propose('telegram:1', 'one')!;
+    const b = hermes.propose('telegram:1', 'two')!;
+    expect(await hermes.start('telegram:2', a.id)).toMatch(/no Hermes task #1/);
+    expect(hermes.cancel('telegram:1', b.id)).toMatch(/Not sent/);
+    expect(await hermes.start('telegram:1', b.id)).toMatch(/was cancelled/);
+    await hermes.start('telegram:1', a.id);
+    expect(await hermes.start('telegram:1', a.id)).toMatch(/already sent/);
+    await settle(hermes);
+  });
+
+  it("an old prepared task can't be sent any more", async () => {
+    let now = NOW.getTime();
+    const { hermes, calls } = makeHermes([{ status: 'completed', output: 'ok' }], { now: () => now });
+    const job = hermes.propose('telegram:1', 'old task')!;
+    now += 31 * 60_000;
+    expect(await hermes.start('telegram:1', job.id)).toMatch(/too old/);
+    expect(calls).toEqual([]);
+  });
+
+  it('a risky command comes back as Allow / Deny buttons, and the answer goes to Hermes', async () => {
+    const waiting = {
+      status: 'waiting_for_approval',
+      pending_controls: [{ kind: 'approval', prompt_id: 'p1', execution_generation: 1, command: 'sudo systemctl restart docker', description: 'service restart', choices: ['once', 'deny'] }],
+    };
+    // Hermes waits until the approval is answered, then finishes.
+    let checksAfter = 0;
+    const { hermes, sent, calls } = makeHermes((cs) => {
+      if (!cs.some((c) => c.path.endsWith('/approval'))) return waiting;
+      return ++checksAfter === 1 ? { status: 'running' } : { status: 'completed', output: 'Restarted.' };
+    });
+    await hermes.start('telegram:1', 'Restart Docker');
+    // Let the watcher reach the approval, then answer it like a tap on "Allow once".
+    while (!sent.length) await new Promise((r) => setTimeout(r, 0));
+    expect(sent[0].text).toContain('Hermes wants to run this for task #1 (service restart):\nsudo systemctl restart docker');
+    expect(sent[0].buttons).toEqual([[{ label: '✅ Allow once', command: '/hermes ok 1' }, { label: '⛔ Deny', command: '/hermes deny 1' }]]);
+    expect((await hermesCommand(hermes, 'telegram:1', 'ok 1')).text).toBe('✅ Allowed once (#1): sudo systemctl restart docker');
+    await settle(hermes);
+    expect(calls.find((c) => c.path === '/v1/runs/run_1/approval')?.body).toEqual({ request_id: 'p1', execution_generation: 1, choice: 'once' });
+    expect(sent.filter((s) => s.text.includes('Hermes wants to run'))).toHaveLength(1); // asked once, not on every check
+    expect(sent.at(-1)?.text).toBe('🛠️ Hermes finished #1:\n\nRestarted.');
+  });
+
+  it('reports a failed run and an unreachable Hermes', async () => {
+    const failed = makeHermes([{ status: 'failed', error: 'model error' }]);
+    await failed.hermes.start('telegram:1', 'x');
+    await settle(failed.hermes);
+    expect(failed.sent[0].text).toBe('❌ Hermes task #1 failed: model error');
+    expect(failed.done).toEqual([]);
+    const down = makeHermes([], { startStatus: 401 });
+    expect(await down.hermes.start('telegram:1', 'x')).toBe("🛠️ I couldn't reach Hermes: Hermes 401: nope");
+  });
+
+  it('/hermes go and cancel are only for the allowed user; strangers get no reply', async () => {
+    const store = new Store(null);
+    const cfg = testConfig();
+    const asked: TurnRequest[] = [];
+    // A model that prepares a Hermes task, then replies.
+    const provider: Provider = {
+      async run(req) {
+        asked.push(req);
+        await req.runTool('ask_hermes', { task: 'List running Docker containers' });
+        return { text: "I've prepared that for Hermes." };
+      },
+    };
+    const agent = new Agent(cfg, store, { gemini: provider }, null, () => NOW);
+    const { hermes, calls } = makeHermes([{ status: 'completed', output: 'uptime-kuma' }]);
+    agent.setHermes(hermes);
+    const s = new Secretary(cfg, store, agent, new Briefings(cfg, store, agent), null, async () => '');
+    expect(asked).toEqual([]);
+    const reply = await s.handle({ platform: 'telegram', chatKey: 'telegram:1', userId: '1', text: 'what containers are running on my server?' });
+    expect(asked[0].tools.some((t) => t.name === 'ask_hermes')).toBe(true);
+    expect(reply?.text).toContain("I've prepared that for Hermes.\n\n🛠️ Task for Hermes (#1): List running Docker containers");
+    expect(reply?.buttons?.at(-1)?.[0].command).toBe('/hermes go 1');
+    expect(await s.handle({ platform: 'telegram', chatKey: 'telegram:9', userId: '9', text: '/hermes go 1' })).toBeNull();
+    expect(calls).toEqual([]);
+    const go = await runCommand('/hermes go 1', { chatKey: 'telegram:1', userId: '1', agent, store, cfg, briefings: new Briefings(cfg, store, agent), status: async () => '' });
+    expect(go?.text).toMatch(/Sent to Hermes \(#1\): List running Docker containers/);
+    await settle(hermes);
+    expect(calls[0].path).toBe('/v1/runs');
+  });
+
+  it('/hermes lists waiting and running tasks with a Stop button', async () => {
+    const statuses: unknown[] = [{ status: 'running' }];
+    const { hermes, calls } = makeHermes(statuses);
+    hermes.propose('telegram:1', 'prepared one');
+    await hermes.start('telegram:1', 'long research');
+    const r = await hermesCommand(hermes, 'telegram:1', '');
+    expect(r.text).toContain('#1 (waiting for you to send): prepared one');
+    expect(r.text).toContain('#2 (running): long research');
+    expect(r.buttons).toEqual([[{ label: '⏹️ Stop #2', command: '/hermes stop 2' }]]);
+    expect((await hermesCommand(hermes, 'telegram:1', 'stop 2')).text).toBe('⏹️ Stopping Hermes task #2.');
+    expect(calls.some((c) => c.path === '/v1/runs/run_1/stop')).toBe(true);
+    statuses[0] = { status: 'cancelled' };
+    await settle(hermes);
+    expect(hermes.active('telegram:1').map((j) => j.id)).toEqual([1]);
+  });
+});

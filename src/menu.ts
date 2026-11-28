@@ -59,6 +59,7 @@ export const MENU: [string, string, string][] = [
   ['effort', 'How hard the AI thinks', 'ระดับการคิดของ AI'],
   ['limit', 'Daily AI spending limits (USD)', 'วงเงินค่า AI ต่อวัน (USD)'],
   ['stats', 'AI usage and cost', 'การใช้งานและค่าใช้จ่าย AI'],
+  ['hermes', 'Hand a task to Hermes on your server', 'ส่งงานให้ Hermes บนเซิร์ฟเวอร์ของคุณ'],
   ['export', 'Download your data', 'ดาวน์โหลดข้อมูลของคุณ'],
   ['cleanup', 'Archive old usage logs now', 'เก็บบันทึกการใช้งานเก่าตอนนี้'],
   ['status', 'Check connections', 'ตรวจสอบการเชื่อมต่อ'],

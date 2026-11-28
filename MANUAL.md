@@ -30,6 +30,7 @@ In Telegram, tap the **/** button for the command menu. Send `/help` for a short
 17. [Settings file (.env) reference](#17-settings-file-env-reference)
 18. [Privacy and safety](#18-privacy-and-safety)
 19. [Troubleshooting](#19-troubleshooting)
+20. [Hermes: tasks on your server](#20-hermes-tasks-on-your-server)
 
 ---
 
@@ -170,6 +171,13 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | `/limit` | Daily spending limits in USD, with buttons; `/limit gemini 3`, `/limit claude warn 1`, `/limit all 5`, `/limit gemini off`, `/limit reset` |
 | `/cleanup` | Archive old usage logs now (also runs every night) |
 | `/export` | Download all your data as a .zip |
+
+### Hermes (your server)
+| Command | What it does |
+|---|---|
+| `/hermes <task>` | Send a task straight to Hermes, e.g. `/hermes check free disk space` |
+| `/hermes` | What Hermes is doing, with ⏹️ Stop buttons |
+| `/hermes stop <n>` | Stop task number n |
 
 ---
 
@@ -569,6 +577,7 @@ Edit `data/.env` on the NAS, then restart the container. Only the first group is
 | `LOG_RETENTION_DAYS` | `30` | Days of usage log kept before archiving |
 | `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `LINE_ALLOWED_USERS` | — | LINE (optional) |
 | `PUBLIC_URL` | — | Public address, needed for LINE and LINE file links |
+| `HERMES_URL` / `HERMES_API_KEY` | off | Hermes Agent's API server and its `API_SERVER_KEY` (see [Hermes](#20-hermes-tasks-on-your-server)) |
 
 ---
 
@@ -580,6 +589,8 @@ Edit `data/.env` on the NAS, then restart the container. Only the first group is
   - The bot never follows instructions written inside emails.
   - It only creates Gmail drafts; it never sends.
   - Money emails are read by an AI step that cannot take any actions.
+- **Hermes tasks need your tap:** the AI only prepares them, and a task never comes from an email, web page or file.
+  Hermes asks again before a risky command.
 - The GitHub repository is public, but it contains only code. Your `.env`, `data/` and Google files are never uploaded.
 
 ---
@@ -598,3 +609,36 @@ Edit `data/.env` on the NAS, then restart the container. Only the first group is
 | A slip or food was logged wrong | Tell it ("that was rent, not transfer"), or use `/budget edit`, `/budget remove`, `/food remove`. |
 | Health import shows 0 days | Send the import report to the developer; it lists the columns found in each file. |
 | It's "typing" for a long time | Big jobs (health import, email scan, long research) take a minute or two; `/healthimport status` shows import progress. |
+| "I couldn't reach Hermes" | `/status` shows the Hermes line. Check the server is on and that `HERMES_URL` and `HERMES_API_KEY` match Hermes's API server. |
+
+---
+
+## 20. Hermes: tasks on your server
+
+[Hermes Agent](https://github.com/NousResearch/hermes-agent) is a separate AI agent that can run on your own server. It can
+run commands and scripts there, manage Docker containers, write and run code, and do long research. With `HERMES_URL` and
+`HERMES_API_KEY` set, the bot can hand it jobs it can't do itself.
+
+**Asking for one:** just ask, e.g. "what Docker containers are running on my server?" The bot writes the task and shows it
+under its reply with **▶️ Send to Hermes** and **✖️ Cancel**. Nothing runs until you tap Send. To skip that step, type the
+task yourself: `/hermes check free disk space`.
+
+**While it works:**
+- When Hermes finishes, you get **🛠️ Hermes finished #n** with its answer. The bot keeps the answer in the conversation,
+  so you can ask about it.
+- If Hermes wants to run something risky, such as `sudo` or deleting files, you get **⚠️ Hermes wants to run this**. Tap
+  **✅ Allow once** or **⛔ Deny**. No answer in 5 minutes means no.
+- Follow-up tasks within a few hours continue the same Hermes conversation, so "now restart it" works.
+- `/hermes` lists what's waiting or running, with ⏹️ Stop buttons.
+- A task still running after an hour is stopped.
+
+**Good to know:**
+- Hermes has its own AI model and costs. They aren't counted in `/stats` or `/limit`.
+- A task you haven't sent expires after 30 minutes.
+- A restart of the bot forgets running tasks. Hermes still finishes them, but the answer isn't sent to you.
+
+**Setting it up:**
+- In Hermes's `.env`, set `API_SERVER_KEY` (for example `openssl rand -hex 32`), and set `API_SERVER_HOST` to an address
+  the bot can reach.
+- Keep that port on a private network such as Tailscale, never the open internet: the key gives command access to the server.
+- Put the same key in the bot's `HERMES_API_KEY`, and `HERMES_URL=http://<server>:8642`, then restart the bot.

@@ -127,6 +127,15 @@ export const config = {
   usdaKey: process.env.USDA_API_KEY ?? '',
 
   /**
+   * Hermes Agent's API server on another machine (e.g. a server reached over Tailscale): the AI can hand it tasks
+   * such as shell commands, Docker and code, which run only after the user taps Send. Both empty turns it off.
+   */
+  hermes: {
+    url: (process.env.HERMES_URL ?? '').trim().replace(/\/$/, ''),
+    key: (process.env.HERMES_API_KEY ?? '').trim(),
+  },
+
+  /**
    * Gemini through Vertex AI (Google Cloud billing, so Cloud/trial credits apply): on when the service-account key
    * file exists. The Gemini API key, if set, stays as the backup for calls that fail on Vertex AI.
    */
