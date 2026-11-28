@@ -355,6 +355,15 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
 
 `/health` shows the last days, and the morning briefing includes last night's sleep and yesterday's activity.
 
+**Steps from a phone and a watch.** Health Sync uploads two step files a day:
+- The "Samsung Health" file counts each step once. It usually appears the next day.
+- The "Health Connect" file has every app's records, so a phone and a watch counting the same walk are both in it.
+  For today, only this one is there.
+
+The bot uses the Samsung Health file when there is one. From a Health Connect file it counts only the watch's rows,
+the ones on whole minutes, and only when the file also has phone rows. Today's count is replaced when the Samsung
+Health file arrives.
+
 **History.** Every synced day is kept in `data/healthdb.json`. Ask about trends: "How has my sleep changed this year?" or "Average steps per month since March?"
 
 **Import years of data:**

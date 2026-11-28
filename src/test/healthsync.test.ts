@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Channels } from '../channel';
 import type { Google } from '../google';
 import { HealthData, HealthDb } from '../healthdb';
-import { formatDay, HealthSync, parseCsv, sleepNight } from '../healthsync';
+import { countSteps, formatDay, HealthSync, parseCsv, sleepNight } from '../healthsync';
 import { Scheduler } from '../scheduler';
 import { Store } from '../store';
 import { runTool } from '../tools';
@@ -76,6 +76,27 @@ function fakeDrive() {
   };
   return { google: google as unknown as Google, queries };
 }
+
+describe('steps from Health Sync files', () => {
+  // A watch (whole minutes, via Samsung Health) and a phone (other seconds) counting the same walk. Values made up.
+  const mixed = parseCsv(
+    'Date,Time,Steps\n' +
+      '2026.11.06 08:00:00,08:00:00,120\n2026.11.06 08:00:22,08:00:22,110\n' +
+      '2026.11.06 08:01:00,08:01:00,80\n2026.11.06 08:01:37,08:01:37,75\n',
+  );
+
+  it("counts a Health Connect file's watch rows once instead of adding the phone's", () => {
+    expect(countSteps(mixed, true)).toBe(200);
+    expect(countSteps(mixed, false)).toBe(385); // Samsung Health files are summed as they are
+  });
+
+  it('counts everything when a Health Connect file has only one kind of row (phone only, or watch only)', () => {
+    const phone = parseCsv('Date,Time,Steps\n2026.11.06 08:00:22,08:00:22,110\n2026.11.06 08:01:37,08:01:37,75\n');
+    expect(countSteps(phone, true)).toBe(185);
+    const watch = parseCsv('Date,Time,Steps\n2026.11.06 08:00:00,08:00:00,120\n2026.11.06 08:01:00,08:01:00,80\n');
+    expect(countSteps(watch, true)).toBe(200);
+  });
+});
 
 describe('Health Sync', () => {
   it('drops the repeated segments in Health Connect sleep files', () => {

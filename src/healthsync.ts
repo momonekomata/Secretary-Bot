@@ -199,6 +199,19 @@ export function sleepNight(rows: Row[], day: string): SleepSummary | null {
   };
 }
 
+/**
+ * Steps in one daily file. Health Sync's "Health Connect" step files hold every app's records, so a watch and a
+ * phone both counting the same walk add up to far too many: the watch (via Samsung Health) writes rows on whole
+ * minutes, the phone at other seconds. When a Health Connect file has both kinds, only the whole-minute rows are
+ * counted, which matches Samsung Health's own file for the day. "Samsung Health" files are summed as they are.
+ */
+export function countSteps(rows: Row[], healthConnect: boolean): number {
+  const steps = (rs: Row[]) => rs.map((r) => num(r.Steps)).filter((n) => n > 0).reduce((a, b) => a + b, 0);
+  if (!healthConnect) return steps(rows);
+  const wholeMinute = rows.filter((r) => /:00$/.test(String(r.Date ?? '').trim()));
+  return wholeMinute.length && wholeMinute.length < rows.length ? steps(wholeMinute) : steps(rows);
+}
+
 export function energy(row: Row | undefined): Energy | null {
   if (!row) return null;
   const active = Math.round(num(row['Active calories']) || 0);
@@ -250,6 +263,11 @@ export class HealthSync {
    * weekly ("45-2026") and range ("2026.10.09-2026.11.08") files are skipped.
    */
   private async daily(kind: Kind, day: string): Promise<Row[] | null> {
+    return (await this.dailyFile(kind, day))?.rows ?? null;
+  }
+
+  /** Like daily(), and whether the file came from Health Connect (all apps mixed) rather than Samsung Health. */
+  private async dailyFile(kind: Kind, day: string): Promise<{ rows: Row[]; healthConnect: boolean } | null> {
     const folder = (await this.folderIds())[kind];
     if (!folder) return null;
     const prefix = `${FOLDERS[kind]} ${hsDate(day)}`;
@@ -258,7 +276,7 @@ export class HealthSync {
     );
     const file = files.find((f) => f.name.includes('Samsung Health')) ?? files[0];
     if (!file) return null;
-    return parseCsv(await this.google.downloadText(file.id));
+    return { rows: parseCsv(await this.google.downloadText(file.id)), healthConnect: !file.name.includes('Samsung Health') };
   }
 
   private async workouts(day: string): Promise<Workout[]> {
@@ -273,7 +291,7 @@ export class HealthSync {
   async day(day: string): Promise<DaySummary> {
     const dayBefore = new Date(Date.parse(`${day}T12:00:00Z`) - 864e5).toISOString().slice(0, 10);
     const [steps, heart, oxygen, weight, workouts, sleepToday, sleepBefore, energyRows] = await Promise.all([
-      this.daily('steps', day),
+      this.dailyFile('steps', day),
       this.daily('heart', day),
       this.daily('oxygen', day),
       this.daily('weight', day),
@@ -289,7 +307,7 @@ export class HealthSync {
     const weighIns = (weight ?? []).map(weighIn).filter((w): w is WeighIn => !!w);
     return {
       day,
-      steps: steps ? values(steps, 'Steps').reduce((a, b) => a + b, 0) : null,
+      steps: steps ? countSteps(steps.rows, steps.healthConnect) : null,
       heart: hr.length ? { avg: avg(hr), min: Math.min(...hr), max: Math.max(...hr) } : null,
       oxygen: o2.length ? { avg: avg(o2), min: Math.min(...o2) } : null,
       weight: weighIns.at(-1) ?? null,
