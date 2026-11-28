@@ -272,10 +272,14 @@ export class Store {
     return this.data.history[chatKey] ?? [];
   }
 
-  /** Appends a finished exchange and trims from the front so the window starts with a user turn. */
+  /**
+   * Appends a finished exchange. Past `limit` turns, the oldest are cut in one go down to 60% of it (40 → 24), not
+   * two at a time: between cuts the history only grows at the end, so the AI provider's prompt cache can reuse it on
+   * the next message. The window always starts with a user turn.
+   */
   appendExchange(chatKey: string, user: string, assistant: string, limit: number) {
     let turns = [...this.history(chatKey), { role: 'user' as const, text: user }, { role: 'assistant' as const, text: assistant }];
-    if (turns.length > limit) turns = turns.slice(turns.length - limit);
+    if (turns.length > limit) turns = turns.slice(turns.length - Math.max(2, Math.floor(limit * 0.6)));
     while (turns.length && turns[0].role !== 'user') turns.shift();
     this.data.history[chatKey] = turns;
     this.save();

@@ -176,4 +176,23 @@ describe('store', () => {
     expect(h.length).toBeLessThanOrEqual(5);
     expect(h.at(-1)).toEqual({ role: 'assistant', text: 'a4' });
   });
+
+  it('cuts old history in one go, so between cuts it only grows at the end (prompt-cache friendly)', () => {
+    const s = new Store(null);
+    const lengths: number[] = [];
+    let unchangedStarts = 0;
+    for (let i = 0; i < 30; i++) {
+      const before = s.history('k').map((t) => t.text);
+      s.appendExchange('k', `u${i}`, `a${i}`, 40);
+      const after = s.history('k').map((t) => t.text);
+      lengths.push(after.length);
+      if (before.length && before.every((t, j) => after[j] === t)) unchangedStarts++;
+    }
+    // Grows to 40 turns, then is cut back to 24 and grows again.
+    expect(lengths.slice(18, 22)).toEqual([38, 40, 24, 26]);
+    expect(lengths.at(-1)).toBe(24); // the second cut, 8 exchanges later
+    expect(Math.max(...lengths)).toBe(40);
+    // Only the 2 exchanges that triggered a cut changed what came before; the other 27 just appended.
+    expect(unchangedStarts).toBe(27);
+  });
 });

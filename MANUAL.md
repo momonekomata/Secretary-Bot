@@ -565,7 +565,7 @@ Edit `data/.env` on the NAS, then restart the container. Only the first group is
 | `BOT_NAME` | `Tabi` | The bot's name (or `/name`) |
 | `BOT_MODEL` / `BOT_EFFORT` | `gemini-3.8-flash` / `medium` | Starting model and effort |
 | `BOT_PERSONA` | — | Extra standing instructions from you |
-| `BOT_HISTORY_LIMIT` | `40` | How many recent messages it remembers |
+| `BOT_HISTORY_LIMIT` | `40` | Most recent messages it remembers. Past that, older ones are dropped in one go down to 60% (24 of 40), so the AI's prompt cache keeps working between drops |
 | `BOT_WEB_TOOLS` | `on` | Web search and page reading |
 | `BOT_ANNOUNCE_STARTUP` | `on` | "I'm back" message after an update |
 | `WEATHER_CITY` | `Bangkok` | Default city |
