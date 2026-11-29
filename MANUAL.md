@@ -655,6 +655,8 @@ April", or type `/hermes deep research <topic>`. The prepared task shows **🔬 
   It usually takes 5 to 60 minutes (Google stops it at 2 hours). The bot waits up to 24 hours.
 - The report arrives as **🔬 Deep research #n is done**, split over several messages when it's long.
 - It costs more than a normal task: it's billed to your Google Cloud project as tokens plus each Google search it makes.
+- Finished reports are kept on the server. Asking for one again ("send me the last deep research report") sends the saved
+  copy without a new search, so it costs only a normal Hermes answer.
 - Hermes needs its `gemini-deep-research` skill and a Vertex AI key for this; without them it answers that it can't.
 - Google's Deep Research is in preview: don't send confidential information in the topic.
 

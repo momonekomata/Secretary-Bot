@@ -111,7 +111,7 @@ const DEEP_LOST_MS = 30 * 60_000;
 const TASK_NOTE =
   "(Sent from the user's Secretary Bot chat; the user confirmed this task. Don't ask clarifying questions: make sensible assumptions and say what you assumed. Reply in plain text that reads well in a chat message, and keep it short.)";
 const DEEP_NOTE =
-  "(Sent from the user's Secretary Bot chat; the user confirmed this task and asked for deep research mode. Use your gemini-deep-research skill: start a Gemini Deep Research job with a clear brief, then keep running its wait command until the report is done, however long that takes. Don't do the research yourself instead and don't ask clarifying questions. Your final answer is the complete report with its sources, not shortened.)";
+  "(Sent from the user's Secretary Bot chat; the user confirmed this task and asked for deep research mode. Use your gemini-deep-research skill: start a Gemini Deep Research job with a clear brief, then keep running its wait command until the report is done, however long that takes. Don't do the research yourself instead and don't ask clarifying questions. Your final answer is the complete report with its sources, not shortened. If the user only wants a report that was already done (sent again, the last one, the one about a topic), send the saved copy as the skill describes and don't start a new, paid job.)";
 
 export class Hermes {
   private jobs = new Map<number, HermesJob>();

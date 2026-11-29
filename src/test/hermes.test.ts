@@ -289,6 +289,7 @@ describe('Hermes deep research mode', () => {
     await settle(hermes);
     const body = calls[0].body as { input: string; session_id?: string };
     expect(body.input).toMatch(/gemini-deep-research skill/);
+    expect(body.input).toMatch(/already done .* send the saved copy .* don't start a new, paid job/);
     expect(body.session_id).toBeUndefined();
     expect(sent).toEqual([{ chatKey: 'telegram:1', text: `🔬 Deep research #1 is done:\n\n${report.trim()}`, buttons: undefined }]);
   });
