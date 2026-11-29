@@ -76,6 +76,31 @@ describe('Telegram relay', () => {
     await new Telegram({ ...testConfig().telegram, token: 't', apiUrl: '' }, {} as never, () => undefined).send('1', 'hi');
     expect(urls).toEqual(['http://relay.test:8081/bott/sendMessage', 'https://api.telegram.org/bott/sendMessage']);
   });
+
+  it("retries a send when the relay answers with an HTML error page instead of Telegram's JSON", async () => {
+    const answers = [new Response('<html>502 Bad Gateway</html>', { status: 502, statusText: 'Bad Gateway' }), Response.json({ ok: true, result: {} })];
+    let calls = 0;
+    vi.stubGlobal('fetch', async () => (calls++, answers.shift()!));
+    const logs: string[] = [];
+    const tg = new Telegram({ ...testConfig().telegram, token: 't', apiUrl: 'http://relay.test:8081' }, {} as never, (...a) => logs.push(a.join(' ')));
+    tg.retryMs = [0, 0, 0];
+    await tg.send('1', 'hi');
+    expect(calls).toBe(2);
+    expect(logs).toEqual(['Telegram sendMessage failed (Telegram sendMessage: HTTP 502 Bad Gateway), retrying in 0 s']);
+  });
+
+  it('gives up after the retries with a readable error, and does not retry what Telegram refused', async () => {
+    let calls = 0;
+    vi.stubGlobal('fetch', async () => (calls++, new Response('<html>502</html>', { status: 502, statusText: 'Bad Gateway' })));
+    const tg = new Telegram({ ...testConfig().telegram, token: 't', apiUrl: '' }, {} as never, () => undefined);
+    tg.retryMs = [0, 0];
+    await expect(tg.send('1', 'hi')).rejects.toThrow('Telegram sendMessage: HTTP 502 Bad Gateway');
+    expect(calls).toBe(3);
+    calls = 0;
+    vi.stubGlobal('fetch', async () => (calls++, Response.json({ ok: false, description: 'Bad Request: chat not found' }, { status: 400 })));
+    await expect(tg.send('1', 'hi')).rejects.toThrow('Telegram sendMessage: Bad Request: chat not found');
+    expect(calls).toBe(1);
+  });
 });
 
 describe('Hermes', () => {

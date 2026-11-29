@@ -86,15 +86,47 @@ export class Telegram implements Channel {
     this.fileApi = `${base}/file/bot${cfg.token}`;
   }
 
-  private async call<T>(method: string, body: unknown): Promise<T> {
-    const res = await fetch(`${this.api}/${method}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const json = (await res.json()) as { ok: boolean; result: T; description?: string };
-    if (!json.ok) throw new Error(`Telegram ${method}: ${json.description ?? res.status}`);
-    return json.result;
+  /** Waits before each retry of a Bot API call that failed on the way (see request()). */
+  retryMs = [2_000, 5_000, 15_000];
+
+  /** Calls not worth retrying: the poll loop retries getUpdates itself, and a late typing ping or tap answer is useless. */
+  private static readonly NO_RETRY = new Set(['getUpdates', 'sendChatAction', 'answerCallbackQuery']);
+
+  /**
+   * POSTs one Bot API call and returns its result. A relay or proxy in between can answer with an HTML error page
+   * (502 Bad Gateway when it can't reach Telegram) instead of Telegram's JSON. That, a network error, or Telegram's own
+   * 429 or 5xx is retried a few times, so a reply isn't lost to a short outage. `body` is called once per attempt.
+   */
+  private async request<T>(method: string, body: () => BodyInit, headers?: Record<string, string>): Promise<T> {
+    const delays = Telegram.NO_RETRY.has(method) ? [] : this.retryMs;
+    for (let attempt = 0; ; attempt++) {
+      let error: Error;
+      let retry = true;
+      let wait = delays[attempt] ?? 0;
+      try {
+        const res = await fetch(`${this.api}/${method}`, { method: 'POST', headers, body: body() });
+        const text = await res.text();
+        let json: { ok: boolean; result: T; description?: string; parameters?: { retry_after?: number } } | null = null;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          // Not Telegram's answer (e.g. the relay's error page): described by its HTTP status below.
+        }
+        if (json?.ok) return json.result;
+        error = new Error(`Telegram ${method}: ${json ? (json.description ?? res.status) : `HTTP ${res.status} ${res.statusText}`.trim()}`);
+        retry = !json || res.status === 429 || res.status >= 500;
+        if (json?.parameters?.retry_after) wait = Math.max(wait, json.parameters.retry_after * 1000);
+      } catch (e) {
+        error = e as Error; // network error: the call never got an answer
+      }
+      if (!retry || attempt >= delays.length) throw error;
+      this.log(`Telegram ${method} failed (${error.message}), retrying in ${Math.round(wait / 1000)} s`);
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+
+  private call<T>(method: string, body: unknown): Promise<T> {
+    return this.request<T>(method, () => JSON.stringify(body), { 'Content-Type': 'application/json' });
   }
 
   async send(chatId: string, text: string, buttons?: Button[][]) {
@@ -106,38 +138,38 @@ export class Telegram implements Channel {
   }
 
   async sendFile(chatId: string, name: string, data: Buffer, caption: string) {
-    const form = new FormData();
-    form.append('chat_id', chatId);
-    form.append('caption', caption.slice(0, 1000));
-    form.append('document', new Blob([data]), name);
-    const res = await fetch(`${this.api}/sendDocument`, { method: 'POST', body: form });
-    const json = (await res.json()) as { ok: boolean; description?: string };
-    if (!json.ok) throw new Error(`Telegram sendDocument: ${json.description ?? res.status}`);
+    await this.request('sendDocument', () => {
+      const form = new FormData();
+      form.append('chat_id', chatId);
+      form.append('caption', caption.slice(0, 1000));
+      form.append('document', new Blob([data]), name);
+      return form;
+    });
   }
 
   /** Sends a picture, with buttons under it if given. */
   async sendPhoto(chatId: string, data: Buffer, mimeType: string, caption = '', buttons?: Button[][]) {
-    const form = new FormData();
-    form.append('chat_id', chatId);
-    if (caption) form.append('caption', caption.slice(0, 1000));
     const markup = inlineKeyboard(buttons);
-    if (markup) form.append('reply_markup', JSON.stringify(markup));
-    form.append('photo', new Blob([data], { type: mimeType }), mimeType.includes('jpeg') ? 'picture.jpg' : 'picture.png');
-    const res = await fetch(`${this.api}/sendPhoto`, { method: 'POST', body: form });
-    const json = (await res.json()) as { ok: boolean; description?: string };
-    if (!json.ok) throw new Error(`Telegram sendPhoto: ${json.description ?? res.status}`);
+    await this.request('sendPhoto', () => {
+      const form = new FormData();
+      form.append('chat_id', chatId);
+      if (caption) form.append('caption', caption.slice(0, 1000));
+      if (markup) form.append('reply_markup', JSON.stringify(markup));
+      form.append('photo', new Blob([data], { type: mimeType }), mimeType.includes('jpeg') ? 'picture.jpg' : 'picture.png');
+      return form;
+    });
   }
 
   /** Sends an Ogg/Opus voice bubble. */
   async sendVoice(chatId: string, ogg: Buffer, durationMs: number, caption = '') {
-    const form = new FormData();
-    form.append('chat_id', chatId);
-    if (caption) form.append('caption', caption.slice(0, 1000));
-    form.append('duration', String(Math.max(1, Math.round(durationMs / 1000))));
-    form.append('voice', new Blob([ogg], { type: 'audio/ogg' }), 'reply.ogg');
-    const res = await fetch(`${this.api}/sendVoice`, { method: 'POST', body: form });
-    const json = (await res.json()) as { ok: boolean; description?: string };
-    if (!json.ok) throw new Error(`Telegram sendVoice: ${json.description ?? res.status}`);
+    await this.request('sendVoice', () => {
+      const form = new FormData();
+      form.append('chat_id', chatId);
+      if (caption) form.append('caption', caption.slice(0, 1000));
+      form.append('duration', String(Math.max(1, Math.round(durationMs / 1000))));
+      form.append('voice', new Blob([ogg], { type: 'audio/ogg' }), 'reply.ogg');
+      return form;
+    });
   }
 
   private async sendReply(chatId: string, reply: CommandReply) {
