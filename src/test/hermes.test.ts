@@ -3,7 +3,8 @@ import { Agent } from '../agent';
 import { Briefings } from '../briefings';
 import { Secretary } from '../channel';
 import { runCommand, type Button } from '../commands';
-import { Hermes, hermesCommand, withProposals } from '../hermes';
+import { Hermes, hermesCommand, isDeepResearch, withProposals, type HermesOptions } from '../hermes';
+import type { HermesRun } from '../store';
 import type { Provider, TurnRequest } from '../llm/types';
 import { Store } from '../store';
 import { Telegram } from '../telegram';
@@ -48,12 +49,12 @@ function fakeHermes(statuses: unknown[] | ((calls: Call[]) => unknown), opts: { 
   return { fetchFn, calls };
 }
 
-function makeHermes(statuses: Parameters<typeof fakeHermes>[0], opts: { startStatus?: number; now?: () => number } = {}) {
+function makeHermes(statuses: Parameters<typeof fakeHermes>[0], opts: { startStatus?: number; now?: () => number; saved?: HermesOptions['saved'] } = {}) {
   const api = fakeHermes(statuses, opts);
   const sent: { chatKey: string; text: string; buttons?: Button[][] }[] = [];
   const done: { chatKey: string; task: string; output: string }[] = [];
   // Checks run back to back, but yield to the test in between.
-  const hermes = new Hermes({ url: URL_, key: KEY, fetch: api.fetchFn, wait: () => new Promise((r) => setTimeout(r, 0)), now: opts.now });
+  const hermes = new Hermes({ url: URL_, key: KEY, fetch: api.fetchFn, wait: () => new Promise((r) => setTimeout(r, 0)), now: opts.now, saved: opts.saved });
   hermes.setSender(
     async (chatKey, text, buttons) => void sent.push({ chatKey, text, buttons }),
     (chatKey, task, output) => void done.push({ chatKey, task, output }),
@@ -268,5 +269,75 @@ describe('Hermes', () => {
     statuses[0] = { status: 'cancelled' };
     await settle(hermes);
     expect(hermes.active('telegram:1').map((j) => j.id)).toEqual([1]);
+  });
+});
+
+describe('Hermes deep research mode', () => {
+  it('recognises a request for deep research in English and Thai', () => {
+    for (const s of ['deep research: EV prices in Thailand', 'Do a Deep-Research on solar panels', 'ค้นคว้าเชิงลึกเรื่องรถไฟฟ้า', 'ช่วยวิจัยแบบเชิงลึกเรื่องนี้', 'ดีพรีเสิร์ช เรื่องกล้อง']) expect(isDeepResearch(s), s).toBe(true);
+    for (const s of ['research the best router', 'check disk space', 'ค้นหาข้อมูลร้านอาหาร', 'deep learning basics']) expect(isDeepResearch(s), s).toBe(false);
+  });
+
+  it('the AI can prepare a deep research task: marked under the reply, and Hermes is told to use the skill', async () => {
+    const report = `# Report\n${'Finding with a source. '.repeat(1000)}`; // longer than a normal answer's 12,000 limit
+    const { hermes, sent, calls } = makeHermes([{ status: 'running', session_id: 's1' }, { status: 'completed', output: report, session_id: 's9' }]);
+    const r = await runTool('ask_hermes', { task: 'Research Thai EV subsidies; report in Thai', deep_research: true }, { chatKey: 'telegram:1', store: new Store(null), cfg: testConfig(), google: null, hermes });
+    expect(r.content).toMatch(/Prepared deep research Hermes task #1/);
+    const jobs = hermes.take('telegram:1');
+    expect(withProposals({ text: 'Ready.' }, jobs).text).toContain('🔬 Deep research for Hermes (#1): Research Thai EV subsidies; report in Thai');
+    expect(await hermes.start('telegram:1', 1)).toMatch(/^🔬 Deep research sent to Hermes \(#1\).*\n.*up to 24 hours/);
+    await settle(hermes);
+    const body = calls[0].body as { input: string; session_id?: string };
+    expect(body.input).toMatch(/gemini-deep-research skill/);
+    expect(body.session_id).toBeUndefined();
+    expect(sent).toEqual([{ chatKey: 'telegram:1', text: `🔬 Deep research #1 is done:\n\n${report.trim()}`, buttons: undefined }]);
+  });
+
+  it('a task typed with "deep research" is deep research too, and never reuses a normal task\'s conversation', async () => {
+    const { hermes, calls } = makeHermes([{ status: 'completed', output: 'ok', session_id: 's1' }]);
+    await hermes.start('telegram:1', 'check disk');
+    await settle(hermes);
+    expect((await hermesCommand(hermes, 'telegram:1', 'deep research the history of Thai rice exports')).text).toMatch(/^🔬 Deep research sent/);
+    await settle(hermes);
+    const runs = calls.filter((c) => c.method === 'POST' && c.path === '/v1/runs').map((c) => c.body as { input: string; session_id?: string });
+    expect(runs[1].input).toMatch(/gemini-deep-research/);
+    expect(runs[1].session_id).toBeUndefined();
+  });
+
+  it('waits up to 24 hours for deep research (a normal task stops after one)', async () => {
+    let now = NOW.getTime();
+    const statuses = (calls: { method: string }[]) => {
+      now += 30 * 60_000; // each check is half an hour later
+      return calls.filter((c) => c.method === 'GET').length > 4 ? { status: 'completed', output: 'Report' } : { status: 'running' };
+    };
+    const { hermes, sent } = makeHermes(statuses, { now: () => now });
+    await hermes.start('telegram:1', 'deep research topic A');
+    await settle(hermes);
+    expect(sent.map((s) => s.text)).toEqual(['🔬 Deep research #1 is done:\n\nReport']);
+
+    let later = NOW.getTime();
+    const forever = () => ((later += 3 * 3600_000), { status: 'running' });
+    const slow = makeHermes(forever, { now: () => later });
+    await slow.hermes.start('telegram:1', 'deep research topic B');
+    await settle(slow.hermes);
+    expect(slow.sent.map((s) => s.text)).toEqual(['⏹️ Hermes task #1 was still running after 24 hours, so I stopped it.']);
+    expect(slow.calls.some((c) => c.path === '/v1/runs/run_1/stop')).toBe(true);
+  });
+
+  it('keeps waiting for running tasks after a restart, and forgets them once done', async () => {
+    let saved: HermesRun[] = [];
+    const store = { load: () => saved, save: (runs: HermesRun[]) => void (saved = runs) };
+    const first = makeHermes([{ status: 'running' }], { saved: store });
+    await first.hermes.start('telegram:1', 'deep research topic C');
+    expect(saved).toEqual([{ id: 1, chatKey: 'telegram:1', task: 'deep research topic C', runId: 'run_1', deep: true, started: expect.any(Number) }]);
+
+    // A new bot process: no memory of the task except what was saved.
+    const second = makeHermes([{ status: 'running' }, { status: 'completed', output: 'The report' }], { saved: store });
+    second.hermes.resume();
+    await settle(second.hermes);
+    expect(second.sent.map((s) => s.text)).toEqual(['🔬 Deep research #1 is done:\n\nThe report']);
+    expect(saved).toEqual([]);
+    // New tasks don't reuse the resumed task's number.
+    expect(second.hermes.propose('telegram:1', 'next')!.id).toBe(2);
   });
 });

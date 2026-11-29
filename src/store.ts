@@ -182,8 +182,21 @@ export interface UsageRow {
   cost: number;
 }
 
+/** A Hermes task that was running when the store was last saved, so a restart can keep waiting for it. */
+export interface HermesRun {
+  id: number;
+  chatKey: string;
+  task: string;
+  runId: string;
+  deep?: boolean;
+  /** When it was sent (ms). */
+  started: number;
+}
+
 interface Data {
   nextId: number;
+  /** Hermes tasks still running. */
+  hermesRuns: HermesRun[];
   history: Record<string, Turn[]>;
   /** Memories, todos: per person, keyed by chat. */
   memories: Record<string, Memory[]>;
@@ -214,6 +227,7 @@ interface Data {
 
 const empty = (): Data => ({
   nextId: 1,
+  hermesRuns: [],
   history: {},
   memories: {},
   lessons: {},
@@ -264,6 +278,17 @@ export class Store {
     const tmp = `${this.file}.tmp`;
     writeFileSync(tmp, JSON.stringify(this.data, null, 1));
     renameSync(tmp, this.file);
+  }
+
+  // --- Hermes tasks still running ---
+
+  hermesRuns(): HermesRun[] {
+    return this.data.hermesRuns;
+  }
+
+  setHermesRuns(runs: HermesRun[]) {
+    this.data.hermesRuns = runs;
+    this.save();
   }
 
   // --- conversation ---

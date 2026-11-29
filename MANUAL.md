@@ -176,6 +176,7 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | Command | What it does |
 |---|---|
 | `/hermes <task>` | Send a task straight to Hermes, e.g. `/hermes check free disk space` |
+| `/hermes deep research <topic>` | Deep research mode: a long report with sources (see [Hermes](#20-hermes-tasks-on-your-server)) |
 | `/hermes` | What Hermes is doing, with ⏹️ Stop buttons |
 | `/hermes stop <n>` | Stop task number n |
 
@@ -646,12 +647,21 @@ task yourself: `/hermes check free disk space`.
   **✅ Allow once** or **⛔ Deny**. No answer in 5 minutes means no.
 - Follow-up tasks within a few hours continue the same Hermes conversation, so "now restart it" works.
 - `/hermes` lists what's waiting or running, with ⏹️ Stop buttons.
-- A task still running after an hour is stopped.
+- A task still running after an hour is stopped (deep research: after 24 hours).
+
+**Deep research mode:** ask for "deep research" or "ค้นคว้าเชิงลึก", e.g. "deep research the cheapest way to fly to Japan in
+April", or type `/hermes deep research <topic>`. The prepared task shows **🔬 Deep research for Hermes**.
+- Hermes has Google's Gemini Deep Research agent plan its own searches, read many pages and write a report with sources.
+  It usually takes 5 to 60 minutes (Google stops it at 2 hours). The bot waits up to 24 hours.
+- The report arrives as **🔬 Deep research #n is done**, split over several messages when it's long.
+- It costs more than a normal task: it's billed to your Google Cloud project as tokens plus each Google search it makes.
+- Hermes needs its `gemini-deep-research` skill and a Vertex AI key for this; without them it answers that it can't.
+- Google's Deep Research is in preview: don't send confidential information in the topic.
 
 **Good to know:**
 - Hermes has its own AI model and costs. They aren't counted in `/stats` or `/limit`.
 - A task you haven't sent expires after 30 minutes.
-- A restart of the bot forgets running tasks. Hermes still finishes them, but the answer isn't sent to you.
+- Running tasks are saved: if the bot restarts (e.g. an update), it keeps waiting for them and still sends the answer.
 
 **Setting it up:**
 - In Hermes's `.env`, set `API_SERVER_KEY` (for example `openssl rand -hex 32`), and set `API_SERVER_HOST` to an address

@@ -1,12 +1,17 @@
 import type { Button, CommandReply } from './commands';
 import { t } from './i18n';
+import type { HermesRun } from './store';
 
 /**
  * Hermes Agent (Nous Research), running on another machine: the bot hands it tasks it can't do itself (shell
  * commands, Docker, code, long research on a server) through Hermes's API server (POST /v1/runs).
  *
  * Nothing reaches Hermes without the user: a task the AI prepares waits for a button tap, and a command Hermes
- * flags as risky comes back as Allow / Deny buttons. Jobs live in memory, so a restart forgets running ones.
+ * flags as risky comes back as Allow / Deny buttons. Running tasks are saved (when `saved` is given), so the bot
+ * keeps waiting for them after a restart; prepared ones live in memory only.
+ *
+ * Deep research mode: Hermes has Google's Gemini Deep Research agent write a sourced report (its
+ * gemini-deep-research skill). That takes minutes to hours, so the bot waits up to 24 hours instead of one.
  */
 
 export interface HermesOptions {
@@ -21,6 +26,12 @@ export interface HermesOptions {
   pollMs?: number;
   /** A task still running after this long is stopped. */
   maxMs?: number;
+  /** The same for deep research tasks (default 24 hours). */
+  deepMaxMs?: number;
+  /** How often a deep research task is checked (default 30 s). */
+  deepPollMs?: number;
+  /** Where running tasks are kept across restarts. */
+  saved?: { load(): HermesRun[]; save(runs: HermesRun[]): void };
   log?: (...a: unknown[]) => void;
 }
 
@@ -43,8 +54,17 @@ export interface HermesJob {
   task: string;
   state: 'proposed' | 'running' | 'approval' | 'done' | 'cancelled';
   created: number;
+  /** Deep research mode (Gemini Deep Research through Hermes): waited for up to 24 hours. */
+  deep?: boolean;
+  /** When it was sent to Hermes. */
+  started?: number;
   runId?: string;
   approval?: Approval;
+}
+
+/** Does the user's text ask for deep research mode? */
+export function isDeepResearch(text: string): boolean {
+  return /\bdeep[\s-]*research\b|(ค้นคว้า|วิจัย|รีเสิร์ช)\s*(แบบ|อย่าง)?\s*เชิงลึก|ดีพ\s*รีเสิร์ช/i.test(text);
 }
 
 interface PendingControl {
@@ -73,10 +93,16 @@ const SESSION_TTL_MS = 3 * 3600_000;
 /** At most this many prepared tasks per reply. */
 const MAX_PROPOSALS = 3;
 const OUTPUT_LIMIT = 12_000;
+/** Deep research reports are long: sent in full up to this size (split into several messages). */
+const DEEP_OUTPUT_LIMIT = 60_000;
+/** A deep research task survives the server being unreachable for this long (e.g. a reboot). */
+const DEEP_LOST_MS = 30 * 60_000;
 
 /** What Hermes is told besides the task itself. */
 const TASK_NOTE =
   "(Sent from the user's Secretary Bot chat; the user confirmed this task. Don't ask clarifying questions: make sensible assumptions and say what you assumed. Reply in plain text that reads well in a chat message, and keep it short.)";
+const DEEP_NOTE =
+  "(Sent from the user's Secretary Bot chat; the user confirmed this task and asked for deep research mode. Use your gemini-deep-research skill: start a Gemini Deep Research job with a clear brief, then keep running its wait command until the report is done, however long that takes. Don't do the research yourself instead and don't ask clarifying questions. Your final answer is the complete report with its sources, not shortened.)";
 
 export class Hermes {
   private jobs = new Map<number, HermesJob>();
@@ -107,11 +133,42 @@ export class Hermes {
     this.doneFn = done ?? null;
   }
 
+  /**
+   * Picks up the tasks that were running when the bot last stopped and goes on waiting for them (their time limit
+   * still counts from when they were sent). Call once, after setSender.
+   */
+  resume() {
+    for (const r of this.opts.saved?.load() ?? []) {
+      if (this.jobs.has(r.id)) continue;
+      const job: HermesJob = { id: r.id, chatKey: r.chatKey, task: r.task, state: 'running', created: r.started, started: r.started, runId: r.runId, deep: r.deep };
+      this.jobs.set(job.id, job);
+      this.nextId = Math.max(this.nextId, job.id + 1);
+      this.follow(job);
+    }
+  }
+
+  /** Saves the running tasks (see resume). */
+  private persist() {
+    this.opts.saved?.save(
+      [...this.jobs.values()]
+        .filter((j) => (j.state === 'running' || j.state === 'approval') && j.runId)
+        .map((j) => ({ id: j.id, chatKey: j.chatKey, task: j.task, runId: j.runId!, ...(j.deep ? { deep: true } : {}), started: j.started ?? j.created })),
+    );
+  }
+
+  private follow(job: HermesJob) {
+    const w = this.watch(job)
+      .catch((e) => this.opts.log?.('Hermes watch failed:', e))
+      .finally(() => this.persist());
+    this.watching.add(w);
+    void w.finally(() => this.watching.delete(w));
+  }
+
   /** A task the AI prepared: it waits for the user's tap. Null when this reply already has the most. */
-  propose(chatKey: string, task: string): HermesJob | null {
+  propose(chatKey: string, task: string, deep = false): HermesJob | null {
     const queued = this.outbox.get(chatKey) ?? [];
     if (queued.length >= MAX_PROPOSALS) return null;
-    const job: HermesJob = { id: this.nextId++, chatKey, task, state: 'proposed', created: this.now() };
+    const job: HermesJob = { id: this.nextId++, chatKey, task, state: 'proposed', created: this.now(), ...(deep || isDeepResearch(task) ? { deep: true } : {}) };
     this.jobs.set(job.id, job);
     this.outbox.set(chatKey, [...queued, job]);
     return job;
@@ -157,13 +214,14 @@ export class Hermes {
       }
       job = found;
     } else {
-      job = { id: this.nextId++, chatKey, task: what, state: 'proposed', created: this.now() };
+      job = { id: this.nextId++, chatKey, task: what, state: 'proposed', created: this.now(), ...(isDeepResearch(what) ? { deep: true } : {}) };
       this.jobs.set(job.id, job);
     }
-    const session = this.sessions.get(chatKey);
+    // A deep research run is long and self-contained: it gets its own Hermes conversation.
+    const session = job.deep ? undefined : this.sessions.get(chatKey);
     const sessionId = session && this.now() - session.at < SESSION_TTL_MS ? session.id : undefined;
     try {
-      const res = (await this.api('POST', '/v1/runs', { input: `${job.task}\n\n${TASK_NOTE}`, ...(sessionId ? { session_id: sessionId } : {}) })) as { run_id?: string };
+      const res = (await this.api('POST', '/v1/runs', { input: `${job.task}\n\n${job.deep ? DEEP_NOTE : TASK_NOTE}`, ...(sessionId ? { session_id: sessionId } : {}) })) as { run_id?: string };
       if (!res.run_id) throw new Error('no run id returned');
       job.runId = res.run_id;
     } catch (e) {
@@ -171,10 +229,15 @@ export class Hermes {
       return t(`🛠️ I couldn't reach Hermes: ${String((e as Error).message).slice(0, 200)}`, `🛠️ ติดต่อ Hermes ไม่ได้: ${String((e as Error).message).slice(0, 200)}`);
     }
     job.state = 'running';
-    const w = this.watch(job).catch((e) => this.opts.log?.('Hermes watch failed:', e));
-    this.watching.add(w);
-    void w.finally(() => this.watching.delete(w));
-    return t(`🛠️ Sent to Hermes (#${job.id}): ${job.task}\nI'll message you when it's done.`, `🛠️ ส่งให้ Hermes แล้ว (#${job.id}): ${job.task}\nเสร็จแล้วจะส่งข้อความบอกนะ`);
+    job.started = this.now();
+    this.persist();
+    this.follow(job);
+    return job.deep
+      ? t(
+          `🔬 Deep research sent to Hermes (#${job.id}): ${job.task}\nIt usually takes 5 to 60 minutes (Google allows up to 2 hours). I'll wait up to 24 hours and send you the report.`,
+          `🔬 ส่งงานค้นคว้าเชิงลึกให้ Hermes แล้ว (#${job.id}): ${job.task}\nปกติใช้เวลา 5 ถึง 60 นาที (Google ให้นานสุด 2 ชั่วโมง) จะรอได้นานถึง 24 ชั่วโมง เสร็จแล้วจะส่งรายงานให้นะ`,
+        )
+      : t(`🛠️ Sent to Hermes (#${job.id}): ${job.task}\nI'll message you when it's done.`, `🛠️ ส่งให้ Hermes แล้ว (#${job.id}): ${job.task}\nเสร็จแล้วจะส่งข้อความบอกนะ`);
   }
 
   cancel(chatKey: string, id: number): string {
@@ -254,17 +317,20 @@ export class Hermes {
 
   /** Follows a run to the end: approval requests become buttons, the answer becomes a message. */
   private async watch(job: HermesJob): Promise<void> {
-    const deadline = this.now() + (this.opts.maxMs ?? 60 * 60_000);
+    const limit = job.deep ? (this.opts.deepMaxMs ?? 24 * 3600_000) : (this.opts.maxMs ?? 60 * 60_000);
+    const deadline = (job.started ?? this.now()) + limit;
     const seen = new Set<string>();
     let failures = 0;
+    let lastOk = this.now();
     for (;;) {
-      await this.wait(this.opts.pollMs ?? 3000);
+      await this.wait(job.deep ? (this.opts.deepPollMs ?? 30_000) : (this.opts.pollMs ?? 3000));
       let st: RunStatus;
       try {
         st = (await this.api('GET', `/v1/runs/${job.runId}`)) as RunStatus;
         failures = 0;
+        lastOk = this.now();
       } catch (e) {
-        if (++failures < 10) continue;
+        if (job.deep ? this.now() - lastOk < DEEP_LOST_MS : ++failures < 10) continue;
         job.state = 'done';
         await this.notify(job.chatKey, t(`❌ Lost contact with Hermes for task #${job.id}: ${(e as Error).message.slice(0, 200)}`, `❌ ขาดการติดต่อกับ Hermes ระหว่างงาน #${job.id}: ${(e as Error).message.slice(0, 200)}`));
         return;
@@ -276,8 +342,10 @@ export class Hermes {
         job.approval = undefined;
         if (status === 'completed') {
           const output = (st.output ?? '').trim() || t('(Hermes finished without an answer.)', '(Hermes ทำเสร็จแต่ไม่มีคำตอบ)');
-          const shown = output.length > OUTPUT_LIMIT ? `${output.slice(0, OUTPUT_LIMIT)}\n…` : output;
-          await this.notify(job.chatKey, `${t(`🛠️ Hermes finished #${job.id}:`, `🛠️ Hermes ทำงาน #${job.id} เสร็จแล้ว:`)}\n\n${shown}`);
+          const max = job.deep ? DEEP_OUTPUT_LIMIT : OUTPUT_LIMIT;
+          const shown = output.length > max ? `${output.slice(0, max)}\n…` : output;
+          const head = job.deep ? t(`🔬 Deep research #${job.id} is done:`, `🔬 ค้นคว้าเชิงลึก #${job.id} เสร็จแล้ว:`) : t(`🛠️ Hermes finished #${job.id}:`, `🛠️ Hermes ทำงาน #${job.id} เสร็จแล้ว:`);
+          await this.notify(job.chatKey, `${head}\n\n${shown}`);
           this.doneFn?.(job.chatKey, job.task, output);
         } else {
           const why = st.error ? `: ${st.error.slice(0, 300)}` : '';
@@ -326,7 +394,13 @@ export class Hermes {
       if (this.now() > deadline) {
         await this.api('POST', `/v1/runs/${job.runId}/stop`, {}).catch(() => undefined);
         job.state = 'done';
-        await this.notify(job.chatKey, t(`⏹️ Hermes task #${job.id} took too long, so I stopped it.`, `⏹️ งาน Hermes #${job.id} ใช้เวลานานเกินไป จึงหยุดไว้`));
+        const hours = Math.round(limit / 3600_000);
+        await this.notify(
+          job.chatKey,
+          hours >= 2
+            ? t(`⏹️ Hermes task #${job.id} was still running after ${hours} hours, so I stopped it.`, `⏹️ งาน Hermes #${job.id} ยังไม่เสร็จหลังผ่านไป ${hours} ชั่วโมง จึงหยุดไว้`)
+            : t(`⏹️ Hermes task #${job.id} took too long, so I stopped it.`, `⏹️ งาน Hermes #${job.id} ใช้เวลานานเกินไป จึงหยุดไว้`),
+        );
         return;
       }
     }
@@ -336,7 +410,11 @@ export class Hermes {
 /** Adds the tasks the AI prepared to its reply, with Send / Cancel buttons for each. */
 export function withProposals(reply: CommandReply, jobs: HermesJob[]): CommandReply {
   if (!jobs.length) return reply;
-  const lines = jobs.map((j) => t(`🛠️ Task for Hermes (#${j.id}): ${j.task}`, `🛠️ งานสำหรับ Hermes (#${j.id}): ${j.task}`));
+  const lines = jobs.map((j) =>
+    j.deep
+      ? t(`🔬 Deep research for Hermes (#${j.id}): ${j.task}\n(Takes minutes to hours and costs more than a normal task.)`, `🔬 งานค้นคว้าเชิงลึกสำหรับ Hermes (#${j.id}): ${j.task}\n(ใช้เวลาหลายนาทีถึงหลายชั่วโมง และมีค่าใช้จ่ายมากกว่างานปกติ)`)
+      : t(`🛠️ Task for Hermes (#${j.id}): ${j.task}`, `🛠️ งานสำหรับ Hermes (#${j.id}): ${j.task}`),
+  );
   const ask = t('Nothing runs until you tap Send.', 'จะยังไม่ทำอะไรจนกว่าจะกดส่ง');
   return {
     ...reply,
@@ -371,10 +449,10 @@ export async function hermesCommand(hermes: Hermes | null, chatKey: string, arg:
   return {
     text: [
       t(
-        '🛠️ Hermes is an AI agent on your server: it can run commands, manage Docker, write code and do long research. Ask me for something like that and I prepare a task for you to send, or type /hermes <task> to send one yourself.',
-        '🛠️ Hermes คือเอเจนต์ AI บนเซิร์ฟเวอร์ของคุณ รันคำสั่ง จัดการ Docker เขียนโค้ด และค้นคว้านาน ๆ ได้ ขอเรื่องแบบนี้กับฉัน แล้วฉันจะเตรียมงานให้คุณกดส่ง หรือพิมพ์ /hermes <งาน> เพื่อส่งเองก็ได้',
+        '🛠️ Hermes is an AI agent on your server: it can run commands, manage Docker, write code and do long research. Ask me for something like that and I prepare a task for you to send, or type /hermes <task> to send one yourself.\n🔬 Deep research mode: ask for "deep research" (or type /hermes deep research <topic>) and Hermes has Gemini Deep Research write a report with sources. It takes minutes to hours; I wait up to 24 hours.',
+        '🛠️ Hermes คือเอเจนต์ AI บนเซิร์ฟเวอร์ของคุณ รันคำสั่ง จัดการ Docker เขียนโค้ด และค้นคว้านาน ๆ ได้ ขอเรื่องแบบนี้กับฉัน แล้วฉันจะเตรียมงานให้คุณกดส่ง หรือพิมพ์ /hermes <งาน> เพื่อส่งเองก็ได้\n🔬 โหมดค้นคว้าเชิงลึก: ขอ "ค้นคว้าเชิงลึก" (หรือพิมพ์ /hermes deep research <หัวข้อ>) แล้ว Hermes จะให้ Gemini Deep Research เขียนรายงานพร้อมแหล่งอ้างอิง ใช้เวลาหลายนาทีถึงหลายชั่วโมง จะรอได้นานถึง 24 ชั่วโมง',
       ),
-      jobs.length ? `\n${jobs.map((j) => `#${j.id} (${state(j)}): ${j.task}`).join('\n')}` : '',
+      jobs.length ? `\n${jobs.map((j) => `${j.deep ? '🔬 ' : ''}#${j.id} (${state(j)}): ${j.task}`).join('\n')}` : '',
     ]
       .filter(Boolean)
       .join('\n'),

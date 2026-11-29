@@ -189,7 +189,11 @@ const pictures = new Pictures({
 });
 agent.setPictures(pictures.available ? pictures : null);
 // Hermes Agent on the user's server: the AI prepares tasks, the user taps Send.
-const hermes = new Hermes({ ...config.hermes, log: console.log });
+const hermes = new Hermes({
+  ...config.hermes,
+  log: console.log,
+  saved: { load: () => store.hermesRuns(), save: (runs) => store.setHermesRuns(runs) },
+});
 agent.setHermes(hermes.available ? hermes : null);
 const secretary = new Secretary(config, store, agent, briefings, voiceGenerate, status, japanese, reviews);
 const channels = new Channels();
@@ -209,6 +213,8 @@ hermes.setSender(
       config.historyLimit,
     ),
 );
+// Tasks that were running when the bot last stopped (e.g. a long deep research during an update).
+if (hermes.available) hermes.resume();
 if (telegram) channels.add(telegram);
 if (line) channels.add(line);
 if (!telegram && !line) console.warn('Neither Telegram nor LINE is configured. See README.md.');
