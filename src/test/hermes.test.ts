@@ -293,6 +293,21 @@ describe('Hermes deep research mode', () => {
     expect(sent).toEqual([{ chatKey: 'telegram:1', text: `🔬 Deep research #1 is done:\n\n${report.trim()}`, buttons: undefined }]);
   });
 
+  it("sends only the report, without the thinking notes Hermes's model can put before it", async () => {
+    const output = '**Planning**\n\nI am checking the sources.\n\n🔬 Deep research report (20 min)\nThe findings.\n\nSources:\n1. https://example.com';
+    const { hermes, sent, done } = makeHermes([{ status: 'completed', output }]);
+    await hermes.start('telegram:1', 'deep research savings rates');
+    await settle(hermes);
+    const report = '🔬 Deep research report (20 min)\nThe findings.\n\nSources:\n1. https://example.com';
+    expect(sent[0].text).toBe(`🔬 Deep research #1 is done:\n\n${report}`);
+    expect(done[0].output).toBe(report);
+    // A normal task's answer is passed on as it is.
+    const normal = makeHermes([{ status: 'completed', output }]);
+    await normal.hermes.start('telegram:1', 'check disk');
+    await settle(normal.hermes);
+    expect(normal.sent[0].text).toBe(`🛠️ Hermes finished #1:\n\n${output}`);
+  });
+
   it('a task typed with "deep research" is deep research too, and never reuses a normal task\'s conversation', async () => {
     const { hermes, calls } = makeHermes([{ status: 'completed', output: 'ok', session_id: 's1' }]);
     await hermes.start('telegram:1', 'check disk');

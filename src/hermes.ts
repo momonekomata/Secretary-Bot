@@ -62,6 +62,15 @@ export interface HermesJob {
   approval?: Approval;
 }
 
+/**
+ * A deep research answer from the line Hermes's skill starts the report with ("🔬 Deep research report …"): Hermes's
+ * model can put its thinking notes before it. Unchanged when that line isn't there.
+ */
+export function reportOnly(output: string): string {
+  const at = output.search(/^🔬 Deep research report/m);
+  return at > 0 ? output.slice(at) : output;
+}
+
 /** Does the user's text ask for deep research mode? */
 export function isDeepResearch(text: string): boolean {
   return /\bdeep[\s-]*research\b|(ค้นคว้า|วิจัย|รีเสิร์ช)\s*(แบบ|อย่าง)?\s*เชิงลึก|ดีพ\s*รีเสิร์ช/i.test(text);
@@ -341,7 +350,8 @@ export class Hermes {
         job.state = 'done';
         job.approval = undefined;
         if (status === 'completed') {
-          const output = (st.output ?? '').trim() || t('(Hermes finished without an answer.)', '(Hermes ทำเสร็จแต่ไม่มีคำตอบ)');
+          const raw = job.deep ? reportOnly(st.output ?? '') : (st.output ?? '');
+          const output = raw.trim() || t('(Hermes finished without an answer.)', '(Hermes ทำเสร็จแต่ไม่มีคำตอบ)');
           const max = job.deep ? DEEP_OUTPUT_LIMIT : OUTPUT_LIMIT;
           const shown = output.length > max ? `${output.slice(0, max)}\n…` : output;
           const head = job.deep ? t(`🔬 Deep research #${job.id} is done:`, `🔬 ค้นคว้าเชิงลึก #${job.id} เสร็จแล้ว:`) : t(`🛠️ Hermes finished #${job.id}:`, `🛠️ Hermes ทำงาน #${job.id} เสร็จแล้ว:`);
