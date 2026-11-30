@@ -1,10 +1,11 @@
 import type { Config } from './config';
 import { summarize as fastingSummary } from './fasting';
 import type { Google } from './google';
+import type { HealthDb } from './healthdb';
 import { bodyNumbers, totals as foodTotals } from './health';
 import { lang } from './i18n';
 import { dueLessons, quizPrompt } from './lessons';
-import { flowOf, periodOf, totals as moneyTotals } from './money';
+import { CATEGORY_KEYS, flowOf, labelOf, periodOf, totals as moneyTotals } from './money';
 import type { Pictures } from './pictures';
 import { DEFAULT_NAG_MINUTES, DEFAULT_STOP_AT, isDoneOn, markDone } from './reminders';
 import type { Store } from './store';
@@ -26,6 +27,10 @@ export interface ApiDeps {
   fetchWeather?: () => Promise<TodayWeather | null>;
   fetchWaniKani?: () => Promise<WaniKaniView | null>;
   fetchEvents?: (from: Date, to: Date) => Promise<{ summary: string; start: string; end: string }[] | null>;
+  /** Long-term health history (watch data). */
+  healthDb?: HealthDb | null;
+  /** Reads receipts, card alerts, bills and salary from Gmail into the money log; returns a summary. */
+  scanEmail?: (chatKey: string) => Promise<string>;
   /** A chat turn with the AI in the user's chat (the same history as Telegram); pictures it drew come back too. */
   chat?: (chatKey: string, text: string, forAi?: string) => Promise<ChatReply>;
 }
@@ -359,6 +364,172 @@ export function apiRoutes(deps: ApiDeps): Route[] {
     ];
   }
 
+  // --- Health: food diary, food database, body, weight, fasting, watch data ---
+  const dayParam = (q: URLSearchParams) => {
+    const d = q.get('day') ?? '';
+    return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : localClock(now(), tz).day;
+  };
+  function healthRoutes(): Route[] {
+    return [
+      {
+        method: 'GET',
+        path: '/health',
+        run: ({ user, query }) => {
+          const at = now();
+          const today = localClock(at, tz).day;
+          const day = dayParam(query);
+          const { chatKey } = user;
+          const entries = store.food(chatKey, day);
+          const ft = foodTotals(entries);
+          const body = store.body(chatKey);
+          const nums = bodyNumbers(body, Number(day.slice(0, 4)));
+          const fs = fastingSummary(store.fasting(chatKey), store.food(chatKey), at, tz);
+          const since = localClock(new Date(at.getTime() - 180 * 864e5), tz).day;
+          const from14 = localClock(new Date(at.getTime() - 13 * 864e5), tz).day;
+          const watch = deps.healthDb?.range(from14, today) ?? [];
+          return {
+            json: {
+              day,
+              today,
+              food: {
+                entries: entries.map((e) => ({ id: e.id, meal: e.meal, name: e.name, portion: e.portion, kcal: Math.round(e.kcal), protein: e.protein, carbs: e.carbs, fat: e.fat, ts: e.ts })),
+                kcal: Math.round(ft.kcal),
+                protein: Math.round(ft.protein),
+                carbs: Math.round(ft.carbs),
+                fat: Math.round(ft.fat),
+              },
+              body: 'target' in nums ? { ...nums, weightKg: body.weightKg ?? null, heightCm: body.heightCm ?? null } : { missing: nums.missing },
+              weights: store.weights(chatKey).filter((w) => w.day >= since),
+              fasting: {
+                active: fs.active,
+                state: fs.state.kind,
+                since: 'since' in fs.state ? new Date(fs.state.since).toISOString() : null,
+                hours: fs.state.kind === 'fasting' ? Math.round(fs.state.hours * 10) / 10 : null,
+                goal: fs.goal,
+                streak: fs.streak,
+                window: fs.plan?.windowStart ?? null,
+                recent: fs.recent.map((f) => ({ start: new Date(f.start).toISOString(), end: new Date(f.end).toISOString(), hours: Math.round(f.hours * 10) / 10 })),
+              },
+              watch: watch.map(([d, r]) => ({
+                day: d,
+                steps: r.steps ?? null,
+                sleep: r.sleep ? { deep: r.sleep.deepMin, rem: r.sleep.remMin, light: r.sleep.lightMin, awake: r.sleep.awakeMin, bedtime: r.sleep.bedtime, wake: r.sleep.wake } : null,
+                heartAvg: r.heart?.avg ?? null,
+                restingHr: r.extra?.restingHr ?? null,
+              })),
+              foodDbCount: store.foodDb(chatKey).length,
+            },
+          };
+        },
+      },
+      {
+        method: 'DELETE',
+        path: '/food/:id',
+        run: ({ user, params }) => {
+          if (!store.removeFood(user.chatKey, Number(params.id))) throw new HttpError(404, 'No such entry');
+          return { json: { ok: true } };
+        },
+      },
+      {
+        method: 'GET',
+        path: '/fooddb',
+        run: ({ user, query }) => {
+          const q = (query.get('q') ?? '').trim().toLowerCase();
+          const items = store
+            .foodDb(user.chatKey)
+            .filter((f) => !q || [f.name, f.brand ?? '', f.barcode ?? '', f.fcdCode ?? ''].some((x) => x.toLowerCase().includes(q)))
+            .sort((a, b) => b.timesLogged - a.timesLogged || b.updatedAt.localeCompare(a.updatedAt))
+            .slice(0, 100);
+          return { json: { items } };
+        },
+      },
+      {
+        method: 'DELETE',
+        path: '/fooddb/:id',
+        run: ({ user, params }) => {
+          if (!store.removeFoodDbItem(user.chatKey, Number(params.id))) throw new HttpError(404, 'No such food');
+          return { json: { ok: true } };
+        },
+      },
+    ];
+  }
+
+  // --- Money: a budget month by category and day, the transactions, email scan ---
+  function moneyRoutes(): Route[] {
+    return [
+      {
+        method: 'GET',
+        path: '/money',
+        run: ({ user, query }) => {
+          const at = now();
+          const back = Math.max(0, Math.min(24, Number(query.get('back')) || 0));
+          const budget = store.budget(user.chatKey);
+          const p = periodOf(at, tz, budget.startDay, back);
+          const all = store.money(user.chatKey);
+          const inPeriod = all.filter((x) => x.day >= p.from && x.day < p.to);
+          const t = moneyTotals(inPeriod);
+          const keys = new Set([...Object.keys(t.byCategory), ...Object.keys(budget.categories ?? {})]);
+          const categories = [...keys]
+            .map((k) => ({ key: k, label: labelOf(k), spent: Math.round(t.byCategory[k] ?? 0), budget: budget.categories?.[k] ?? null }))
+            .filter((c) => c.spent > 0 || c.budget)
+            .sort((a, b) => b.spent - a.spent);
+          const today = localClock(at, tz).day;
+          const daily: { day: string; spent: number }[] = [];
+          for (let d = p.from; d < p.to && d <= today; d = new Date(Date.parse(`${d}T12:00:00Z`) + 864e5).toISOString().slice(0, 10)) {
+            daily.push({ day: d, spent: Math.round(moneyTotals(inPeriod.filter((x) => x.day === d)).spent) });
+          }
+          const cat = query.get('category') ?? '';
+          return {
+            json: {
+              back,
+              label: p.label,
+              from: p.from,
+              to: p.to,
+              spent: Math.round(t.spent),
+              income: Math.round(t.income),
+              foreign: t.foreign,
+              budget: budget.monthly ?? null,
+              categories,
+              daily,
+              txns: inPeriod
+                .filter((x) => !cat || x.category === cat)
+                .sort((a, b) => b.ts.localeCompare(a.ts))
+                .map((x) => ({ id: x.id, day: x.day, ts: x.ts, amount: x.amount, currency: x.currency ?? null, category: x.category, label: labelOf(x.category), flow: flowOf(x.category), payee: x.payee, note: x.note ?? null, source: x.source })),
+              allCategories: CATEGORY_KEYS.map((k) => ({ key: k, label: labelOf(k) })),
+              scan: !!deps.scanEmail,
+            },
+          };
+        },
+      },
+      {
+        method: 'PUT',
+        path: '/money/:id',
+        run: ({ user, params, body }) => {
+          const category = String(body.category ?? '');
+          if (!CATEGORY_KEYS.includes(category)) throw new HttpError(400, 'Unknown category');
+          if (!store.updateMoney(user.chatKey, Number(params.id), { category })) throw new HttpError(404, 'No such transaction');
+          return { json: { ok: true } };
+        },
+      },
+      {
+        method: 'DELETE',
+        path: '/money/:id',
+        run: ({ user, params }) => {
+          if (!store.removeMoney(user.chatKey, Number(params.id))) throw new HttpError(404, 'No such transaction');
+          return { json: { ok: true } };
+        },
+      },
+      {
+        method: 'POST',
+        path: '/money/scan',
+        run: async ({ user }) => {
+          if (!deps.scanEmail) throw new HttpError(503, 'Gmail is not connected');
+          return { json: { summary: await deps.scanEmail(user.chatKey) } };
+        },
+      },
+    ];
+  }
+
   return [
     { method: 'GET', path: '/me', run: ({ user }) => ({ json: { botName: deps.botName(), lang: lang(), tz, chatKey: user.chatKey, avatar: !!deps.pictures?.hasReference } }) },
     { method: 'GET', path: '/today', run: async ({ user }) => ({ json: await today(user) }) },
@@ -382,5 +553,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
     },
     ...learnRoutes(),
     ...planRoutes(),
+    ...healthRoutes(),
+    ...moneyRoutes(),
   ];
 }
