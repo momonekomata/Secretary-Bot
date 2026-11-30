@@ -15,6 +15,7 @@ import { fileToInput, UserFacingError } from './documents';
 import type { JapaneseDaily } from './japanese';
 import type { Reviews } from './review';
 import { lang, t } from './i18n';
+import type { WebApp } from './webapp';
 import { formatTime } from './time';
 import { airQuality, forecast, formatWeather, reverseGeocode } from './weather';
 import { transcribe, voicePrompt, type AudioInput } from './voice';
@@ -168,6 +169,12 @@ export class Secretary {
   }
 
   private notifier: ((chatKey: string, text: string) => Promise<void>) | null = null;
+  private webapp: WebApp | null = null;
+
+  /** The web app, for /app. */
+  setWebApp(w: WebApp | null) {
+    this.webapp = w;
+  }
 
   /** Lets background jobs post to a chat (set once the channels exist). */
   setNotifier(fn: (chatKey: string, text: string) => Promise<void>) {
@@ -187,6 +194,7 @@ export class Secretary {
       status: this.status,
       japanese: this.japanese,
       reviews: this.reviews,
+      webapp: this.webapp,
     };
     if (m.text.startsWith('/id')) return runCommand('/id', ctx);
 

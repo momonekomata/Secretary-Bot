@@ -53,7 +53,11 @@ const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
 
 export function inlineKeyboard(buttons?: Button[][]) {
   if (!buttons?.length) return undefined;
-  return { inline_keyboard: buttons.map((row) => row.map((b) => ({ text: b.label, callback_data: b.command.slice(0, 64) }))) };
+  return {
+    inline_keyboard: buttons.map((row) =>
+      row.map((b) => (b.webApp ? { text: b.label, web_app: { url: b.webApp } } : b.url ? { text: b.label, url: b.url } : { text: b.label, callback_data: b.command.slice(0, 64) })),
+    ),
+  };
 }
 
 /**
@@ -263,12 +267,19 @@ export class Telegram implements Channel {
    * Fills Telegram's "/" command menu with every command, described in the user's language. It is set for private
    * chats too: a menu set there earlier (e.g. with BotFather) would otherwise hide the bot's default one.
    */
+  /** The web app's address (…/app/), for the chat menu button. */
+  appUrl = '';
+
   private async registerCommands() {
     const language = lang();
     const commands = menuFor(language);
     await this.call('setMyCommands', { commands });
     await this.call('setMyCommands', { commands, scope: { type: 'all_private_chats' } });
     this.menuLang = language;
+    // The chat's menu button opens the web app (a Telegram Mini App) once there's an https address for it.
+    if (this.appUrl.startsWith('https://')) {
+      await this.call('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Runa', web_app: { url: this.appUrl } } }).catch((e) => this.log('Telegram setChatMenuButton failed:', (e as Error).message));
+    }
     this.log(`Telegram: "/" menu set (${commands.length} commands, ${language})`);
   }
 

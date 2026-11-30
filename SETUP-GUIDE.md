@@ -401,6 +401,23 @@ Optional settings in `data/.env`: `VERTEX_LOCATION` (default `global`, where the
 card like any Google Cloud service (your `/limit` caps still apply). To go back to the Gemini API key, remove
 `vertex-key.json` or set `GEMINI_VIA_VERTEX=off`.
 
+## Web app (the Runa app, optional)
+
+The bot serves an app (installable on the phone's home screen, and opened inside Telegram as a Mini App) at
+`/app/`. It needs an https address for the NAS:
+
+1. **An address.** With Synology DDNS (e.g. `yourname.synology.me`), use a sub-name such as `runa.yourname.synology.me`.
+   In DSM → **Control Panel → Security → Certificate**, make sure the Let's Encrypt certificate includes
+   `*.yourname.synology.me` (the wildcard option), or add one for the sub-name.
+2. **Reverse proxy.** DSM → **Control Panel → Login Portal → Advanced → Reverse Proxy → Create**:
+   source **HTTPS**, host `runa.yourname.synology.me`, port **443** → destination **HTTP**, `localhost`, port **8787**.
+   Assign the certificate to it (Certificate → Settings).
+3. **The port.** In `docker-compose.yml`, the bot publishes `8787`. To let only the reverse proxy reach it, use
+   `- "127.0.0.1:8787:8787"`.
+4. **Tell the bot.** Add `PUBLIC_URL: "https://runa.yourname.synology.me"` to the bot's environment and re-create it
+   (Container Manager → Project → **Build**).
+5. Send `/app` in Telegram. The chat also gets a **Runa** button next to the message box.
+
 ## If something goes wrong
 
 | What you see | What to do |

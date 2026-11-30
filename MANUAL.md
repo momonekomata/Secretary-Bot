@@ -31,6 +31,7 @@ In Telegram, tap the **/** button for the command menu. Send `/help` for a short
 18. [Privacy and safety](#18-privacy-and-safety)
 19. [Troubleshooting](#19-troubleshooting)
 20. [Hermes: tasks on your server](#20-hermes-tasks-on-your-server)
+21. [The Runa app (web app / PWA)](#21-the-runa-app-web-app--pwa)
 
 ---
 
@@ -709,3 +710,25 @@ address. The bot uses the first chat in `BOT_NOTIFY_CHATS`.
 - Questions from Hermes use the bot's AI and count towards `/stats` and `/limit`.
 - The bot can't hand a task back to Hermes from these calls, so the two can't loop.
 - Publish the bot's port (8787) only on your home network or Tailscale, never the open internet.
+
+---
+
+## 21. The Runa app (web app / PWA)
+
+The bot also serves an app with screens for what's easier to see than to chat about. It runs on the NAS with the
+bot (no app store) and needs `PUBLIC_URL`: see SETUP-GUIDE.md, "Web app".
+
+**Opening it**
+- In Telegram: send `/app` and tap **📱 Open Runa**, or tap the **Runa** button next to the message box.
+  It opens inside Telegram, which proves it's you: no password.
+- In a browser (phone or PC): send `/app` and tap **🌐 Sign in on this device**. The link works once, for 10 minutes,
+  and keeps that browser signed in for 90 days (until you sign out in Settings).
+- **Install it:** in Chrome on Android, menu → **Add to Home screen** (or **Install app**); on iPhone, Safari → Share →
+  **Add to Home Screen**. It then opens full-screen like an app, and still works offline with what it last loaded.
+
+**Today** shows the day at a glance: reminders with **Done** buttons (the same record as the ✅ in chat), calories
+against your target, the fasting timer and streak, spending today and this budget month, lessons due for a quiz and
+WaniKani reviews, the weather with air quality, and today's calendar.
+
+Only the people in `TELEGRAM_ALLOWED_USERS` / `LINE_ALLOWED_USERS` can sign in.
+

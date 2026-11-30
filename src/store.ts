@@ -19,6 +19,17 @@ export interface Memory {
   createdAt: string;
 }
 
+export interface WebSession {
+  /** sha256 of the session id in the cookie. */
+  hash: string;
+  userId: string;
+  chatKey: string;
+  createdAt: string;
+  lastSeen: string;
+  /** Browser, for the device list. */
+  device: string;
+}
+
 export interface Reminder {
   id: number;
   chatKey: string;
@@ -198,6 +209,8 @@ interface Data {
   nextId: number;
   /** Hermes tasks still running. */
   hermesRuns: HermesRun[];
+  /** Signed-in web app devices (only a hash of each session id is kept). */
+  webSessions: WebSession[];
   history: Record<string, Turn[]>;
   /** Memories, todos: per person, keyed by chat. */
   memories: Record<string, Memory[]>;
@@ -231,6 +244,7 @@ interface Data {
 const empty = (): Data => ({
   nextId: 1,
   hermesRuns: [],
+  webSessions: [],
   history: {},
   memories: {},
   lessons: {},
@@ -285,6 +299,17 @@ export class Store {
   }
 
   // --- Hermes tasks still running ---
+
+  // --- web app sessions ---
+
+  webSessions(): WebSession[] {
+    return this.data.webSessions;
+  }
+
+  setWebSessions(sessions: WebSession[]) {
+    this.data.webSessions = sessions;
+    this.save();
+  }
 
   hermesRuns(): HermesRun[] {
     return this.data.hermesRuns;

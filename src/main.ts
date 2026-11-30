@@ -17,6 +17,8 @@ import { Reviews } from './review';
 import { Maps } from './maps';
 import { modelInfo } from './models';
 import { Pictures } from './pictures';
+import { WebApp } from './webapp';
+import { apiRoutes } from './webapi';
 import { Hermes } from './hermes';
 import { PeerApi } from './peer';
 import { Scheduler } from './scheduler';
@@ -221,6 +223,17 @@ hermes.setSender(
 );
 // Tasks that were running when the bot last stopped (e.g. a long deep research during an update).
 if (hermes.available) hermes.resume();
+// The web app / PWA under /app/ (also a Telegram Mini App), for the owner only.
+const webapp = new WebApp({
+  store,
+  publicUrl: config.publicUrl,
+  telegramToken: config.telegram.token,
+  allowedUsers: [...config.telegram.allowedUsers, ...config.line.allowedUsers],
+  routes: apiRoutes({ cfg: config, store, botName: () => agent.botName, google, pictures: pictures.available ? pictures : null }),
+  log: console.log,
+});
+secretary.setWebApp(webapp);
+if (telegram) telegram.appUrl = webapp.appUrl;
 // The bot's own API, so Hermes can ask the bot things and post to the owner's chat (BOT_API_KEY).
 const peer = new PeerApi({
   key: config.apiKey,
@@ -287,6 +300,7 @@ const server = createServer(async (req, res) => {
       void line.handleWebhook(JSON.parse(raw));
       return;
     }
+    if (await webapp.handle(req, res)) return;
     if (path.startsWith('/api/')) {
       const out = await peer.handle(req.method ?? 'GET', path, req.headers.authorization, req.method === 'POST' ? await readBody(req, 100_000) : '');
       res.writeHead(out.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(out.body));

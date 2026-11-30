@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Runa</title>
+    <meta name="theme-color" content="#f9f9f9" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Runa" />
+    <link rel="manifest" href="/app/manifest.webmanifest" />
+    <link rel="icon" href="/app/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/app/icons/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/app/app.css" />
+    <script type="module" src="/app/app.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <a class="who" href="/app/runa" data-link>
+        <span class="avatar" id="avatar" aria-hidden="true">🐾</span>
+        <span class="who-text"><strong id="bot-name">Runa</strong><small id="subtitle"></small></span>
+      </a>
+      <button class="icon-btn" id="refresh" type="button" aria-label="Refresh">↻</button>
+      <a class="icon-btn" href="/app/settings" data-link aria-label="Settings">⚙︎</a>
+    </header>
+    <main id="main" tabindex="-1"><p class="loading">…</p></main>
+    <a class="fab" href="/app/chat" data-link id="chat-fab" aria-label="Chat">💬</a>
+    <nav class="tabs" id="tabs" aria-label="Sections"></nav>
+  </body>
+</html>

@@ -6,6 +6,7 @@ import type { Lang } from './i18n';
  */
 export const MENU: [string, string, string][] = [
   ['help', 'Everything I can do', 'ทุกอย่างที่ฉันทำได้'],
+  ['app', 'Open the Runa app', 'เปิดแอป Runa'],
   ['brief', 'Morning briefing now', 'สรุปข่าวเช้าตอนนี้'],
   ['news', 'News digest (or /news topic)', 'สรุปข่าว (หรือ /news หัวข้อ)'],
   ['topics', 'News watchlist', 'หัวข้อข่าวที่ติดตาม'],
