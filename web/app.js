@@ -75,6 +75,20 @@ export function meter(value, max, label) {
   return `<div class="meter ${cls}" role="meter" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${value}" aria-label="${esc(label)}"><i style="width:${Math.min(100, Math.max(0, ratio * 100)).toFixed(1)}%"></i></div>`;
 }
 
+/**
+ * Loads an image from the API into <img> elements with data-src (through api(), so Telegram's sign-in header goes
+ * with it: a plain <img src> request would carry only the cookie).
+ */
+export async function loadImages(root) {
+  for (const img of root.querySelectorAll('img[data-src]')) {
+    const path = img.dataset.src;
+    img.removeAttribute('data-src');
+    api(path)
+      .then((blob) => (img.src = URL.createObjectURL(blob)))
+      .catch(() => img.remove());
+  }
+}
+
 export function toast(text) {
   const el = document.createElement('div');
   el.className = 'toast';
@@ -88,6 +102,22 @@ export function haptic(kind = 'success') {
   tg?.HapticFeedback?.notificationOccurred?.(kind);
 }
 
+// --- installing the app (Chrome / Android): keep the browser's prompt for the Install button in Settings ---
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+});
+export const canInstall = () => !!installPrompt;
+export async function install() {
+  if (!installPrompt) return false;
+  installPrompt.prompt();
+  const choice = await installPrompt.userChoice;
+  installPrompt = null;
+  return choice.outcome === 'accepted';
+}
+export const isTelegram = () => !!tg;
+
 // --- routing ---
 const TABS = [
   ['', '🏠', 'today'],
@@ -96,8 +126,8 @@ const TABS = [
   ['health', '🍽️', 'health'],
   ['money', '💰', 'money'],
 ];
-/** Screens and the module that draws each (screens not built yet show "coming soon"). */
-const VIEWS = { '': 'today', plan: 'plan', learn: 'learn', health: 'health', money: 'money', chat: 'soon', runa: 'soon', settings: 'soon' };
+/** Screens and the module that draws each. */
+const VIEWS = { '': 'today', plan: 'plan', learn: 'learn', health: 'health', money: 'money', chat: 'chat', runa: 'runa', settings: 'settings' };
 
 const main = document.getElementById('main');
 let me = null;
@@ -158,7 +188,10 @@ function drawHeader() {
   document.getElementById('bot-name').textContent = me.botName;
   document.title = me.botName;
   const av = document.getElementById('avatar');
-  if (me.avatar) av.innerHTML = '<img alt="" src="/app/api/avatar" />';
+  if (me.avatar) {
+    av.innerHTML = '<img alt="" data-src="/avatar" />';
+    void loadImages(av);
+  }
   document.getElementById('refresh').setAttribute('aria-label', T('refresh'));
 }
 

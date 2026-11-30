@@ -845,3 +845,131 @@ details.card > summary::-webkit-details-marker {
   padding: 0;
   max-width: 160px;
 }
+.chat-card .msgs {
+  max-height: none;
+}
+.attached {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.thumb {
+  position: relative;
+}
+.thumb img {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 10px;
+}
+.thumb button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--ink);
+  color: var(--page);
+  font-size: 12px;
+  cursor: pointer;
+}
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  gap: 8px;
+}
+.gallery figure {
+  margin: 0;
+  position: relative;
+}
+.gallery img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 12px;
+  display: block;
+  cursor: zoom-in;
+  background: var(--page);
+}
+.gallery figcaption {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+.gallery figcaption button {
+  flex: 1;
+  border: 0;
+  border-radius: 8px;
+  background: var(--page);
+  box-shadow: 0 0 0 1px var(--ring);
+  padding: 4px 0;
+  font-size: 12px;
+  cursor: pointer;
+}
+.hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 10px 0 14px;
+}
+.hero .avatar {
+  width: 76px;
+  height: 76px;
+  font-size: 36px;
+}
+.pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pill-row button {
+  border: 0;
+  border-radius: 99px;
+  padding: 6px 12px;
+  background: var(--page);
+  box-shadow: 0 0 0 1px var(--ring);
+  cursor: pointer;
+  font-size: 13.5px;
+}
+.pill-row button[aria-pressed='true'] {
+  background: var(--brand);
+  color: var(--brand-ink);
+  box-shadow: none;
+  font-weight: 600;
+}
+textarea.field-area {
+  width: 100%;
+  font: inherit;
+  color: var(--ink);
+  background: var(--page);
+  border: 0;
+  box-shadow: 0 0 0 1px var(--ring);
+  border-radius: 10px;
+  padding: 9px 11px;
+  min-height: 80px;
+  resize: vertical;
+}
+.section-items li {
+  padding: 6px 0;
+}
+pre.status {
+  white-space: pre-wrap;
+  font: 13px/1.5 var(--font);
+  margin: 8px 0 0;
+}
+.viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(0, 0, 0, 0.85);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.viewer img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 12px;
+}

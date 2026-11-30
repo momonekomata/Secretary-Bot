@@ -32,7 +32,7 @@ export interface ApiDeps {
   /** Reads receipts, card alerts, bills and salary from Gmail into the money log; returns a summary. */
   scanEmail?: (chatKey: string) => Promise<string>;
   /** A chat turn with the AI in the user's chat (the same history as Telegram); pictures it drew come back too. */
-  chat?: (chatKey: string, text: string, forAi?: string) => Promise<ChatReply>;
+  chat?: (chatKey: string, text: string, forAi?: string, images?: { mediaType: string; data: string }[]) => Promise<ChatReply>;
 }
 
 export interface ChatReply {
