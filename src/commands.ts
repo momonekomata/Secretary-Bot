@@ -28,6 +28,7 @@ import type { LimitScope, Store } from './store';
 import { geocode } from './weather';
 import { t } from './i18n';
 import { hermesCommand } from './hermes';
+import { eatingWindow, formatFasting, hhmm, markFast, parsePlan, parseWhen, planLabel, summarize } from './fasting';
 
 export interface Button {
   label: string;
@@ -130,8 +131,8 @@ export function helpText(): string {
       '🇯🇵 ภาษาญี่ปุ่น: /review (ทำรีวิว WaniKani ที่นี่เลย), /kanji, /word (คันจิและคำศัพท์ประจำวัน ส่งทุกวันตอน 12:00 และนับเป็นรีวิวเมื่อถึงกำหนด), /jlpt N4, /lessons (บทเรียนที่ฉันสอน), /quiz (ทดสอบบทเรียนเก่า; /quiz daily 20:00)',
     ),
     t(
-      '🍽️ Health: tell me or send a photo of what you ate; /food, /bmi, /profile, /weight 65.5, /health (watch data), /healthimport (Samsung Health export from Drive), /healthconnect (Health Connect export on the NAS)',
-      '🍽️ สุขภาพ: บอกหรือส่งรูปอาหารที่กินมาได้เลย; /food, /bmi, /profile, /weight 65.5, /health (ข้อมูลนาฬิกา), /healthimport (นำเข้าข้อมูล Samsung Health จาก Drive), /healthconnect (ข้อมูล Health Connect บน NAS)',
+      '🍽️ Health: tell me or send a photo of what you ate; /food, /bmi, /profile, /weight 65.5, /health (watch data), /healthimport (Samsung Health export from Drive), /healthconnect (Health Connect export on the NAS), /fast (intermittent fasting: timer, plan, streak)',
+      '🍽️ สุขภาพ: บอกหรือส่งรูปอาหารที่กินมาได้เลย; /food, /bmi, /profile, /weight 65.5, /health (ข้อมูลนาฬิกา), /healthimport (นำเข้าข้อมูล Samsung Health จาก Drive), /healthconnect (ข้อมูล Health Connect บน NAS), /fast (อดอาหารแบบ IF: จับเวลา แผน สถิติต่อเนื่อง)',
     ),
     t('🎬 Roleplay: /roleplay (scenes, stories, Japanese conversation practice), /roleplay end', '🎬 บทบาทสมมติ: /roleplay (ฉาก เรื่องราว ฝึกสนทนาภาษาญี่ปุ่น), /roleplay end'),
     t('🌦️ Weather: /weather, /forecast (7 days), /weekend', '🌦️ อากาศ: /weather, /forecast (7 วัน), /weekend'),
@@ -358,6 +359,70 @@ const parseCommand = (text: string) => {
   const [head, ...rest] = trimmed.split(/\s+/);
   return { cmd: head.toLowerCase().replace(/@.*$/, ''), arg: rest.join(' ').trim() };
 };
+
+/** /fast: the fasting timer, plan, reminders and streak. */
+function fastCommand(arg: string, ctx: CommandContext, now: Date): CommandReply {
+  const { store, chatKey, cfg } = ctx;
+  const tz = cfg.timezone;
+  const [sub = '', ...rest] = arg.trim().split(/\s+/).filter(Boolean);
+  const view = (notice = ''): CommandReply => ({
+    text: `${notice ? `${notice}\n\n` : ''}${formatFasting(summarize(store.fasting(chatKey), store.food(chatKey), now, tz), now, tz)}`,
+    buttons: [[{ label: t('⏳ Start fast', '⏳ เริ่มอด'), command: '/fast start' }, { label: t('🍽️ End fast', '🍽️ จบการอด'), command: '/fast end' }]],
+  });
+  const badTime = (): CommandReply => ({ text: t('Give the time as HH:MM, e.g. /fast end 11:30.', 'ใส่เวลาแบบ HH:MM เช่น /fast end 11:30') });
+  const s = sub.toLowerCase();
+
+  if (!s || s === 'status') return view();
+  if (/^(start|begin|เริ่ม)$/.test(s) || /^(end|stop|break|done|จบ|เบรก)$/.test(s)) {
+    const at = parseWhen(rest.join(' '), now, tz);
+    if (!at) return badTime();
+    const kind = /^(start|begin|เริ่ม)$/.test(s) ? 'start' : 'end';
+    return { text: markFast(store, chatKey, kind, at, now, tz) };
+  }
+  if (s === 'undo') {
+    const m = store.removeLastFastMark(chatKey);
+    if (!m) return { text: t('Nothing to undo.', 'ไม่มีอะไรให้ย้อนกลับ') };
+    const what = m.kind === 'start' ? t('fast start', 'การเริ่มอด') : t('fast end', 'การจบการอด');
+    const when = formatTime(new Date(m.ts), tz);
+    return view(t(`↩️ Removed the ${what} at ${when}.`, `↩️ ลบ${what}ตอน ${when} แล้ว`));
+  }
+  if (s === 'plan') {
+    const [p = '', time = ''] = rest;
+    if (/^(off|none|stop|ปิด)$/i.test(p)) {
+      store.setFastingPlan(chatKey, undefined);
+      return view(t('Fasting plan removed (your history stays).', 'ลบแผนอดอาหารแล้ว (ประวัติยังอยู่)'));
+    }
+    const hours = parsePlan(p);
+    if (hours === null) {
+      return {
+        text: t(
+          'Set a plan like /fast plan 16:8 12:00 (16 hours fasting, eating from 12:00). Also 14:10, 18:6, 20:4 or omad. The time is optional and turns on reminders.',
+          'ตั้งแผนแบบ /fast plan 16:8 12:00 (อด 16 ชั่วโมง เริ่มกินตอน 12:00) หรือ 14:10, 18:6, 20:4, omad ก็ได้ เวลาจะใส่หรือไม่ก็ได้ ถ้าใส่จะมีการแจ้งเตือน',
+        ),
+      };
+    }
+    if (time && parseHHMM(time) === null) return badTime();
+    const old = store.fasting(chatKey).plan;
+    const windowStart = time || old?.windowStart;
+    store.setFastingPlan(chatKey, { fastHours: hours, ...(windowStart ? { windowStart, reminders: time ? true : (old?.reminders ?? true) } : {}) });
+    const plan = store.fasting(chatKey).plan!;
+    const w = eatingWindow(plan);
+    return view(
+      t(`✅ Plan set: ${planLabel(plan)}`, `✅ ตั้งแผนแล้ว: ${planLabel(plan)}`) +
+        (w && plan.reminders
+          ? t(`. I'll tell you when your window opens (${hhmm(w.start)}) and 30 minutes before it closes (${hhmm(w.end)}).`, ` จะบอกเมื่อถึงช่วงกิน (${hhmm(w.start)}) และก่อนปิด 30 นาที (${hhmm(w.end)})`)
+          : ''),
+    );
+  }
+  if (s === 'reminders') {
+    const plan = store.fasting(chatKey).plan;
+    if (!plan?.windowStart) return { text: t('Reminders need an eating window: /fast plan 16:8 12:00', 'การแจ้งเตือนต้องมีช่วงกิน: /fast plan 16:8 12:00') };
+    const on = !/^(off|no|ปิด)$/i.test(rest[0] ?? '');
+    store.setFastingPlan(chatKey, { ...plan, reminders: on });
+    return view(on ? t('🔔 Fasting reminders on.', '🔔 เปิดการแจ้งเตือนการอดอาหารแล้ว') : t('🔕 Fasting reminders off.', '🔕 ปิดการแจ้งเตือนการอดอาหารแล้ว'));
+  }
+  return view();
+}
 
 /** Handles a slash command. Returns null when `text` is not a known command. */
 export async function runCommand(text: string, ctx: CommandContext): Promise<CommandReply | null> {
@@ -958,6 +1023,9 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
         const nums = bodyNumbers(store.body(chatKey), Number(day.slice(0, 4)));
         return { text: formatFoodDay(store.food(chatKey, day), 'missing' in nums ? null : nums.target, day === today ? t('Today', 'วันนี้') : day) };
       }
+      case '/fast':
+      case '/fasting':
+        return fastCommand(arg, ctx, now);
       case '/bmi':
       case '/profile': {
         const year = Number(localDay(now, cfg.timezone).slice(0, 4));

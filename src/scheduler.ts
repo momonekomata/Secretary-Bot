@@ -4,6 +4,7 @@ import type { Channels } from './channel';
 import type { Config } from './config';
 import { existsSync } from 'node:fs';
 import { importHealthConnect } from './healthconnect';
+import { reminderTimes, windowClosingText, windowOpenText } from './fasting';
 import type { HealthData } from './healthdb';
 import { lang, t } from './i18n';
 import type { JapaneseDaily } from './japanese';
@@ -129,6 +130,25 @@ export class Scheduler {
         { key: 'money', at: s.money, run: () => this.broadcast((chat) => b.moneyCheck(chat, chat === this.cfg.notifyChats[0])) },
       );
     }
+    // Intermittent fasting: when the eating window opens and 30 minutes before it closes (read each tick, like the
+    // quiz, so a new plan applies at once; the time comes from the first chat with a plan).
+    const fastPlan = () => this.cfg.notifyChats.map((c) => store.fasting(c).plan).find((p) => p?.reminders && p.windowStart);
+    jobs.push(
+      {
+        key: 'fast-open',
+        get at() {
+          return reminderTimes(fastPlan()).open;
+        },
+        run: () => this.broadcast(async (chat) => windowOpenText(store.fasting(chat), store.food(chat), new Date(), this.cfg.timezone)),
+      },
+      {
+        key: 'fast-closing',
+        get at() {
+          return reminderTimes(fastPlan()).closing;
+        },
+        run: () => this.broadcast(async (chat) => windowClosingText(store.fasting(chat), new Date(), this.cfg.timezone)),
+      },
+    );
     const health = this.health;
     if (health?.sync) {
       // Nightly: save the last few days from Health Sync into the long-term history.
