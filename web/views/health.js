@@ -1,6 +1,6 @@
 // Health: the food diary by day, fasting, body and weight, watch data (steps, sleep), and the personal food database.
 import { api, esc, fmtDate, fmtTime, meter, num, toast } from '../app.js';
-import { columns, line, meterList, stacked } from '../charts.js';
+import { columns, line, meterList, showTick, stacked } from '../charts.js';
 import { T } from '../i18n.js';
 
 const MEALS = ['breakfast', 'lunch', 'dinner', 'snack'];
@@ -109,7 +109,7 @@ export async function render(el, _ctx, day = '') {
   line(el.querySelector('#weight-chart'), weights, { name: T('weightKg'), xName: T('date'), emptyText: T('noWeights') });
 
   if (d.watch.length) {
-    const tick = (w, i) => (i % 3 === 0 || i === d.watch.length - 1 ? dayLabel(w.day, { day: 'numeric' }) : '');
+    const tick = (w, i) => (showTick(i, d.watch.length, 3) ? dayLabel(w.day, { day: 'numeric' }) : '');
     columns(
       el.querySelector('#steps-chart'),
       d.watch.map((w, i) => ({ label: dayLabel(w.day), tick: tick(w, i), value: w.steps ?? 0, valueText: w.steps === null ? '–' : `${num(w.steps)} ${T('stepsUnit')}` })),

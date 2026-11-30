@@ -1,6 +1,6 @@
-// A chat panel: messages and a box to answer. Used for quizzes (Learn) and the Chat screen.
+// A chat panel: messages and a box to answer, optionally with photos. Used for quizzes (Learn) and the Chat screen.
 // The conversation is the same one as in Telegram.
-import { api, esc, haptic } from './app.js';
+import { api, esc, haptic, toast } from './app.js';
 import { T } from './i18n.js';
 
 /** Turns the AI's text into safe HTML: escaped, with line breaks and **bold**. */
@@ -10,19 +10,33 @@ export function formatText(text) {
     .replace(/\n/g, '<br>');
 }
 
-function bubble(role, text, pictures = []) {
-  const pics = pictures.map((p) => `<img class="pic" alt="" src="data:${esc(p.mimeType)};base64,${esc(p.data)}">`).join('');
+function bubble(role, text, pictures = [], photos = []) {
+  const pics = [...pictures.map((p) => `data:${p.mimeType};base64,${p.data}`), ...photos].map((src) => `<img class="pic" alt="" src="${esc(src)}">`).join('');
   return `<div class="msg ${role}">${pics}${text ? `<div class="bubble">${formatText(text)}</div>` : ''}</div>`;
 }
 
+/** Shrinks a photo to at most 1600 px (JPEG) before sending: smaller uploads, same reading for the AI. */
+async function shrink(file) {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bmp.width * scale);
+  canvas.height = Math.round(bmp.height * scale);
+  canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  const url = canvas.toDataURL('image/jpeg', 0.85);
+  return { url, image: { mediaType: 'image/jpeg', data: url.split(',')[1] } };
+}
+
 /**
- * Draws a chat panel in `el`. `first` is an optional opening exchange ({ text, pictures }) already fetched, e.g. the
- * first quiz question. Returns { add } to add messages from outside.
+ * Draws a chat panel in `el`. first: an opening reply already fetched (e.g. the first quiz question);
+ * history: earlier turns to show; photos: allow attaching photos. Returns { add }.
  */
-export function chatPanel(el, { first = null, placeholder = '' } = {}) {
+export function chatPanel(el, { first = null, history = [], photos = false, placeholder = '' } = {}) {
   el.innerHTML = `<div class="chat">
-      <div class="msgs" aria-live="polite">${first ? bubble('bot', first.text, first.pictures) : ''}</div>
+      <div class="msgs" aria-live="polite">${history.map((h) => bubble(h.role === 'user' ? 'me' : 'bot', h.text)).join('')}${first ? bubble('bot', first.text, first.pictures) : ''}</div>
+      <div class="attached" hidden></div>
       <form class="composer">
+        ${photos ? `<label class="icon-btn" title="${esc(T('addPhoto'))}"><input type="file" accept="image/*" multiple hidden><span aria-hidden="true">📷</span><span class="sr">${esc(T('addPhoto'))}</span></label>` : ''}
         <textarea rows="1" name="text" placeholder="${esc(placeholder || T('typeMessage'))}" aria-label="${esc(T('typeMessage'))}"></textarea>
         <button class="btn" type="submit" aria-label="${esc(T('send'))}">➤</button>
       </form>
@@ -30,10 +44,34 @@ export function chatPanel(el, { first = null, placeholder = '' } = {}) {
   const msgs = el.querySelector('.msgs');
   const form = el.querySelector('form');
   const box = form.querySelector('textarea');
-  const add = (role, text, pictures) => {
-    msgs.insertAdjacentHTML('beforeend', bubble(role, text, pictures));
+  const attached = el.querySelector('.attached');
+  let pending = [];
+  const add = (role, text, pictures, shown) => {
+    msgs.insertAdjacentHTML('beforeend', bubble(role, text, pictures, shown));
     msgs.lastElementChild?.scrollIntoView({ block: 'end', behavior: 'smooth' });
   };
+  msgs.lastElementChild?.scrollIntoView({ block: 'end' });
+  const drawAttached = () => {
+    attached.hidden = !pending.length;
+    attached.innerHTML = pending.map((p, i) => `<span class="thumb"><img alt="" src="${esc(p.url)}"><button type="button" data-rm="${i}" aria-label="${esc(T('delete'))}">✕</button></span>`).join('');
+    attached.querySelectorAll('[data-rm]').forEach((b) =>
+      b.addEventListener('click', () => {
+        pending.splice(Number(b.dataset.rm), 1);
+        drawAttached();
+      }),
+    );
+  };
+  form.querySelector('input[type=file]')?.addEventListener('change', async (e) => {
+    for (const f of [...e.target.files].slice(0, 4 - pending.length)) {
+      try {
+        pending.push(await shrink(f));
+      } catch {
+        toast(T('badPhoto'));
+      }
+    }
+    e.target.value = '';
+    drawAttached();
+  });
   box.addEventListener('input', () => {
     box.style.height = 'auto';
     box.style.height = `${Math.min(box.scrollHeight, 140)}px`;
@@ -47,14 +85,19 @@ export function chatPanel(el, { first = null, placeholder = '' } = {}) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const text = box.value.trim();
-    if (!text) return;
+    const sending = pending;
+    if (!text && !sending.length) return;
     box.value = '';
     box.style.height = 'auto';
-    add('me', text);
+    pending = [];
+    drawAttached();
+    add('me', text, [], sending.map((p) => p.url));
     msgs.insertAdjacentHTML('beforeend', `<div class="msg bot typing"><div class="bubble">…</div></div>`);
     const typing = msgs.lastElementChild;
     try {
-      const r = await api('/chat', { method: 'POST', body: { text } });
+      const r = sending.length
+        ? await api('/chat/photo', { method: 'POST', body: { text, images: sending.map((p) => p.image) } })
+        : await api('/chat', { method: 'POST', body: { text } });
       typing.remove();
       add('bot', r.text, r.pictures);
       haptic('success');

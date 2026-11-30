@@ -58,12 +58,17 @@ function barPath(x, y, w, h, r = 4) {
 /** Clean axis maximum and 2 gridline steps. */
 function niceMax(max) {
   if (!(max > 0)) return 1;
+  if (max < 1) return Math.ceil(max * 100) / 100 || 0.01;
   const pow = 10 ** Math.floor(Math.log10(max));
   for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * pow >= max) return m * pow;
   return 10 * pow;
 }
 
-const compact = (n) => (Math.abs(n) >= 10000 ? `${Math.round(n / 1000)}K` : Math.round(n).toLocaleString());
+const compact = (n) =>
+  Math.abs(n) >= 10000 ? `${Math.round(n / 1000)}K` : Math.abs(n) >= 10 || n === 0 ? Math.round(n).toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+
+/** Whether to label the i-th of n x positions: every `step`-th, plus the last, never two labels crowding each other. */
+export const showTick = (i, n, step) => i === n - 1 || (i % step === 0 && n - 1 - i >= Math.ceil(step / 2));
 
 /** The table view twin: every value without hovering. */
 function tableView(headers, rows) {

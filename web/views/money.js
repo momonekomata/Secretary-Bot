@@ -1,7 +1,7 @@
 // Money: a budget month at a glance (spent against the budget, by category, by day) and its transactions, which can be
 // recategorised or deleted; plus a button to read new receipts and card alerts from Gmail.
 import { api, baht, esc, fmtDate, meter, num, toast } from '../app.js';
-import { columns, meterList } from '../charts.js';
+import { columns, meterList, showTick } from '../charts.js';
 import { T } from '../i18n.js';
 
 const dayLabel = (day, opts = { weekday: 'short', day: 'numeric', month: 'short' }) => fmtDate(`${day}T12:00:00Z`, opts);
@@ -57,7 +57,7 @@ export async function render(el, ctx, back = 0, filter = '') {
   const n = d.daily.length;
   columns(
     el.querySelector('#daily'),
-    d.daily.map((x, i) => ({ label: dayLabel(x.day), tick: i % 5 === 0 || i === n - 1 ? dayLabel(x.day, { day: 'numeric' }) : '', value: x.spent, valueText: baht(x.spent) })),
+    d.daily.map((x, i) => ({ label: dayLabel(x.day), tick: showTick(i, n, 5) ? dayLabel(x.day, { day: 'numeric' }) : '', value: x.spent, valueText: baht(x.spent) })),
     { name: T('spending'), xName: T('date'), height: 130 },
   );
   const cats = el.querySelector('#cats');

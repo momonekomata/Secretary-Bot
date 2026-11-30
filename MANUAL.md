@@ -751,5 +751,17 @@ menu, or 🗑 delete it. **Scan email now** reads the last 14 days of receipts, 
 
 Every chart has a **Table** under it with the same numbers, and shows the value when you touch or focus a bar.
 
+**Chat** (💬 at the bottom right): talk to Runa in the app. It's the same conversation as in Telegram, so the history is
+there and she knows what you said on either side. 📷 sends photos (food, slips, labels), up to 4 at a time.
+
+**Runa** (tap her picture at the top): her character sheet (add or remove items per section), pictures (describe a
+scene and tap **Draw**; every picture is kept in the gallery, ⭐ makes one her look, 🗑 deletes), the art style,
+personality (a ready-made one or your own description), her name, spoken replies and voices (Thai and Japanese can
+differ) with the speaking style, your standing preferences, and what she remembers about you (✕ to forget something).
+
+**Settings** (⚙︎): install the app; signed-in browsers (sign one out, or this device); the AI model and how hard it
+thinks; daily spending limits per AI (empty = off); AI costs for the last 30 days; news topics and your city; the daily
+schedule; **Check connections**; running Hermes tasks; and **Download my data** (the same .zip as `/export`).
+
 Only the people in `TELEGRAM_ALLOWED_USERS` / `LINE_ALLOWED_USERS` can sign in.
 

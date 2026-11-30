@@ -20,6 +20,9 @@ import { scanEmail, scanSummary } from './money';
 import { Pictures } from './pictures';
 import { WebApp } from './webapp';
 import { apiRoutes } from './webapi';
+import { moreRoutes } from './webapi-more';
+import type { ImageInput } from './llm/types';
+import { buildExport } from './export';
 import { Hermes } from './hermes';
 import { PeerApi } from './peer';
 import { Scheduler } from './scheduler';
@@ -224,13 +227,22 @@ hermes.setSender(
 );
 // Tasks that were running when the bot last stopped (e.g. a long deep research during an update).
 if (hermes.available) hermes.resume();
+// The app's chat is the same conversation as Telegram. Pictures drawn on the way come back with the reply;
+// Hermes tasks the AI prepares need Telegram's Send button, so they're dropped here (as in the bot's own API).
+const appChat = async (chatKey: string, text: string, forAi?: string, images?: { mediaType: string; data: string }[]) => {
+  const reply = await agent.reply({ chatKey, text, fileText: forAi, images: images as ImageInput[] | undefined, kind: 'app' });
+  agent.hermes?.take(chatKey);
+  const pics = agent.pictures?.take(chatKey) ?? [];
+  return { text: reply, pictures: pics.map((p) => ({ mimeType: p.mimeType, data: p.data.toString('base64') })) };
+};
 // The web app / PWA under /app/ (also a Telegram Mini App), for the owner only.
-const webapp = new WebApp({
+const webapp: WebApp = new WebApp({
   store,
   publicUrl: config.publicUrl,
   telegramToken: config.telegram.token,
   allowedUsers: [...config.telegram.allowedUsers, ...config.line.allowedUsers],
-  routes: apiRoutes({
+  routes: [
+    ...apiRoutes({
     cfg: config,
     store,
     botName: () => agent.botName,
@@ -242,13 +254,20 @@ const webapp = new WebApp({
       : undefined,
     // The app's chat is the same conversation as Telegram. Pictures drawn on the way come back with the reply;
     // Hermes tasks the AI prepares need Telegram's Send button, so they're dropped here (as in the bot's own API).
-    chat: async (chatKey, text, forAi) => {
-      const reply = await agent.reply({ chatKey, text, fileText: forAi, kind: 'app' });
-      agent.hermes?.take(chatKey);
-      const pics = agent.pictures?.take(chatKey) ?? [];
-      return { text: reply, pictures: pics.map((p) => ({ mimeType: p.mimeType, data: p.data.toString('base64') })) };
-    },
-  }),
+    chat: appChat,
+    }),
+    ...moreRoutes({
+      cfg: config,
+      store,
+      botName: () => agent.botName,
+      agent,
+      pictures: pictures.available ? pictures : null,
+      status,
+      exportZip: (chatKey) => buildExport(store, agent.health.db, chatKey, config.timezone, new Date()),
+      sessions: { list: (user) => webapp.sessions(user), signOut: (user, id) => webapp.signOut(user, id) },
+      chat: appChat,
+    }),
+  ],
   log: console.log,
 });
 secretary.setWebApp(webapp);

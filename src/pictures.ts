@@ -22,6 +22,17 @@ export interface Picture {
   caption: string;
 }
 
+/** A picture kept in the gallery. */
+export interface GalleryItem {
+  id: string;
+  at: string;
+  scene: string;
+  mimeType: string;
+}
+
+/** The gallery keeps this many pictures (oldest go first). */
+const GALLERY_MAX = 200;
+
 export const ASPECTS = ['1:1', '3:4', '4:3', '9:16', '16:9'] as const;
 export type Aspect = (typeof ASPECTS)[number];
 
@@ -66,6 +77,8 @@ export function picturePrompt(name: string, c: Character | undefined, style: str
 export class Pictures {
   private model: string | null = null;
   private memory: { last?: Picture; reference?: Picture } = {};
+  /** Gallery in memory when there's no data folder (tests). */
+  private memGallery: (GalleryItem & { data: Buffer })[] = [];
   private outbox = new Map<string, Picture[]>();
 
   constructor(
@@ -170,7 +183,73 @@ export class Pictures {
       .trim();
     const pic = { data: Buffer.from(img.inlineData.data, 'base64'), mimeType: img.inlineData.mimeType ?? 'image/png', caption };
     this.save('last', pic);
+    this.addToGallery(pic, scene);
     return pic;
+  }
+
+  private get galleryDir() {
+    return this.dir ? join(this.dir, 'gallery') : '';
+  }
+
+  private galleryIndex(): GalleryItem[] {
+    if (!this.galleryDir) return this.memGallery.map(({ data: _d, ...g }) => g);
+    try {
+      return JSON.parse(readFileSync(join(this.galleryDir, 'index.json'), 'utf8')) as GalleryItem[];
+    } catch {
+      return [];
+    }
+  }
+
+  private addToGallery(p: Picture, scene: string) {
+    const item: GalleryItem = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, at: new Date().toISOString(), scene: scene.slice(0, 300), mimeType: p.mimeType };
+    if (!this.galleryDir) {
+      this.memGallery = [...this.memGallery, { ...item, data: p.data }].slice(-GALLERY_MAX);
+      return;
+    }
+    mkdirSync(this.galleryDir, { recursive: true });
+    writeFileSync(join(this.galleryDir, `${item.id}.img`), p.data);
+    const all = [...this.galleryIndex(), item];
+    for (const old of all.slice(0, Math.max(0, all.length - GALLERY_MAX))) rmSync(join(this.galleryDir, `${old.id}.img`), { force: true });
+    writeFileSync(join(this.galleryDir, 'index.json'), JSON.stringify(all.slice(-GALLERY_MAX)));
+  }
+
+  /** Every saved picture, newest first. */
+  gallery(): GalleryItem[] {
+    return this.galleryIndex().reverse();
+  }
+
+  /** One gallery picture, or null. */
+  galleryImage(id: string): Picture | null {
+    const item = this.galleryIndex().find((g) => g.id === id);
+    if (!item) return null;
+    if (!this.galleryDir) {
+      const m = this.memGallery.find((g) => g.id === id);
+      return m ? { data: m.data, mimeType: m.mimeType, caption: '' } : null;
+    }
+    try {
+      return { data: readFileSync(join(this.galleryDir, `${item.id}.img`)), mimeType: item.mimeType, caption: '' };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Makes a gallery picture the reference portrait. */
+  setReferenceFromGallery(id: string): boolean {
+    const p = this.galleryImage(id);
+    if (!p) return false;
+    this.save('reference', p);
+    return true;
+  }
+
+  removeFromGallery(id: string): boolean {
+    const all = this.galleryIndex();
+    if (!all.some((g) => g.id === id)) return false;
+    if (!this.galleryDir) this.memGallery = this.memGallery.filter((g) => g.id !== id);
+    else {
+      rmSync(join(this.galleryDir, `${id}.img`), { force: true });
+      writeFileSync(join(this.galleryDir, 'index.json'), JSON.stringify(all.filter((g) => g.id !== id)));
+    }
+    return true;
   }
 
   /** Makes the last picture (or a photo the user sent) the reference portrait. Returns false if there is none. */
