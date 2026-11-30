@@ -229,7 +229,21 @@ const webapp = new WebApp({
   publicUrl: config.publicUrl,
   telegramToken: config.telegram.token,
   allowedUsers: [...config.telegram.allowedUsers, ...config.line.allowedUsers],
-  routes: apiRoutes({ cfg: config, store, botName: () => agent.botName, google, pictures: pictures.available ? pictures : null }),
+  routes: apiRoutes({
+    cfg: config,
+    store,
+    botName: () => agent.botName,
+    google,
+    pictures: pictures.available ? pictures : null,
+    // The app's chat is the same conversation as Telegram. Pictures drawn on the way come back with the reply;
+    // Hermes tasks the AI prepares need Telegram's Send button, so they're dropped here (as in the bot's own API).
+    chat: async (chatKey, text, forAi) => {
+      const reply = await agent.reply({ chatKey, text, fileText: forAi, kind: 'app' });
+      agent.hermes?.take(chatKey);
+      const pics = agent.pictures?.take(chatKey) ?? [];
+      return { text: reply, pictures: pics.map((p) => ({ mimeType: p.mimeType, data: p.data.toString('base64') })) };
+    },
+  }),
   log: console.log,
 });
 secretary.setWebApp(webapp);

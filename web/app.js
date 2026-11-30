@@ -97,7 +97,7 @@ const TABS = [
   ['money', '💰', 'money'],
 ];
 /** Screens and the module that draws each (screens not built yet show "coming soon"). */
-const VIEWS = { '': 'today', plan: 'soon', learn: 'soon', health: 'soon', money: 'soon', chat: 'soon', runa: 'soon', settings: 'soon' };
+const VIEWS = { '': 'today', plan: 'plan', learn: 'learn', health: 'soon', money: 'soon', chat: 'soon', runa: 'soon', settings: 'soon' };
 
 const main = document.getElementById('main');
 let me = null;
