@@ -19,6 +19,7 @@ import { formatHealthConnectReport, importHealthConnect } from './healthconnect'
 import { formatReminders, markDone } from './reminders';
 import { editCharacter, findSection, formatCharacter, type CharacterEdit } from './character';
 import type { Picture } from './pictures';
+import type { WebApp } from './webapp';
 import { dueLessons, findLessons, formatLessons, quizPrompt, today as lessonDay } from './lessons';
 import { UserFacingError } from './documents';
 import { foodLine } from './fooddb';
@@ -34,6 +35,10 @@ export interface Button {
   label: string;
   /** The command a tap runs, e.g. "/model gemini-3.8-flash". */
   command: string;
+  /** Opens this link instead (Telegram: a URL button; LINE: a link action). */
+  url?: string;
+  /** Telegram only: opens this https page as a Mini App. */
+  webApp?: string;
 }
 
 export interface CommandReply {
@@ -110,6 +115,8 @@ export interface CommandContext {
   /** Sends a message to this chat later (for background jobs). */
   notify?: (text: string) => Promise<void>;
   now?: () => Date;
+  /** The web app (for /app). */
+  webapp?: WebApp | null;
 }
 
 /** Commands that call an AI or an outside API: channels show "typing…" while they run. */
@@ -120,6 +127,7 @@ export function helpText(): string {
   return [
     t('Hi! I am your personal secretary and news curator. Just talk to me, send a photo, or send a voice note.', 'สวัสดี! ฉันเป็นเลขาส่วนตัวและผู้คัดสรรข่าวของคุณ คุยกับฉันได้เลย ส่งรูป หรือส่งข้อความเสียงก็ได้'),
     '',
+    t('📱 App: /app opens the Runa app (today at a glance, with Done buttons)', '📱 แอป: /app เปิดแอป Runa (ภาพรวมวันนี้ พร้อมปุ่มทำแล้ว)'),
     t('🗓️ Secretary: /todo, /add <task>, /done <id>, /clear, /reminders (and what you\'ve done)', '🗓️ เลขา: /todo, /add <งาน>, /done <id>, /clear, /reminders (และสิ่งที่ทำแล้ว)'),
     t('📰 News: /news [topic], /topics, /addtopic <topic>, /removetopic <topic>', '📰 ข่าว: /news [หัวข้อ], /topics, /addtopic <หัวข้อ>, /removetopic <หัวข้อ>'),
     t('🌅 Briefings: /brief (morning briefing now), /weather [city], /weekend, /setcity <city>', '🌅 สรุปประจำวัน: /brief (สรุปข่าวเช้าตอนนี้), /weather [เมือง], /weekend, /setcity <เมือง>'),
@@ -658,6 +666,10 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
         if (arg.length < 10) return { text: t(`"${arg}" isn't one of my personalities. Tap one in /persona, or describe your own in a sentence.`, `"${arg}" ไม่ใช่บุคลิกที่ฉันมี แตะเลือกใน /persona หรือบรรยายบุคลิกที่ต้องการเป็นประโยค`) };
         store.updateSettings({ personaKey: 'custom', persona: arg.slice(0, 1000), speakingStyle: undefined });
         return personaView(ctx, t('✅ Got it, that is who I am now. Say hi!\n', '✅ ได้เลย ตอนนี้ฉันเป็นแบบนั้นแล้ว ลองทักทายดูสิ!\n'));
+      }
+      case '/app': {
+        if (!ctx.webapp) return { text: t('📱 The web app is not running on this bot.', '📱 บอทนี้ยังไม่ได้เปิดใช้เว็บแอป') };
+        return ctx.webapp.appReply({ userId: ctx.userId, chatKey }, chatKey.startsWith('line:') ? 'line' : 'telegram');
       }
       case '/lessons': {
         const lessons = store.lessons(chatKey);

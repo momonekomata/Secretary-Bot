@@ -59,7 +59,12 @@ export function verifyLineSignature(secret: string, rawBody: string, signature: 
 export function quickReply(buttons?: Button[][]) {
   const items = (buttons ?? []).flat().slice(0, 13);
   if (!items.length) return undefined;
-  return { items: items.map((b) => ({ type: 'action', action: { type: 'message', label: Array.from(b.label).slice(0, 20).join(''), text: b.command } })) };
+  const label = (b: Button) => Array.from(b.label).slice(0, 20).join('');
+  return {
+    items: items
+      .filter((b) => b.url || !b.webApp)
+      .map((b) => ({ type: 'action', action: b.url ? { type: 'uri', label: label(b), uri: b.url } : { type: 'message', label: label(b), text: b.command } })),
+  };
 }
 
 export function textMessages(text: string, buttons?: Button[][]) {

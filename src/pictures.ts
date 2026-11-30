@@ -113,6 +113,11 @@ export class Pictures {
     }
   }
 
+  /** The saved reference portrait or last picture, or null. */
+  image(kind: 'last' | 'reference'): Picture | null {
+    return this.load(kind);
+  }
+
   get hasReference(): boolean {
     return !!this.load('reference');
   }

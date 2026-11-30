@@ -1,0 +1,20 @@
+{
+  "name": "Runa",
+  "short_name": "Runa",
+  "description": "Your personal secretary: today, lessons, health, money and chat.",
+  "id": "/app/",
+  "start_url": "/app/",
+  "scope": "/app/",
+  "display": "standalone",
+  "background_color": "#f9f9f9",
+  "theme_color": "#f47230",
+  "icons": [
+    { "src": "/app/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/app/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/app/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Chat with Runa", "url": "/app/chat" },
+    { "name": "Lessons", "url": "/app/learn" }
+  ]
+}

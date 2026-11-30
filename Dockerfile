@@ -11,6 +11,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY tsconfig.json ./
 COPY src ./src
 COPY scripts ./scripts
+COPY web ./web
 ARG BOT_VERSION=dev
 # Everything the bot keeps (store.json, token.json, credentials.json, backups/, optional .env)
 # lives in /data: mount a volume there or it is lost when the container is replaced.
