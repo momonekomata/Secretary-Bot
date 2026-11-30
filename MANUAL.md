@@ -730,5 +730,15 @@ bot (no app store) and needs `PUBLIC_URL`: see SETUP-GUIDE.md, "Web app".
 against your target, the fasting timer and streak, spending today and this budget month, lessons due for a quiz and
 WaniKani reviews, the weather with air quality, and today's calendar.
 
+**Plan** lists every reminder with its next time and, for the ones that repeat until done, a row of 14 squares showing
+the days you ticked it off. **＋ New reminder** adds one (once, daily, weekdays, weekly or monthly; tick "Keep reminding
+until I tap Done" for follow-ups). 🗑 deletes one; its record stays under "Records of ended reminders". Below: to-dos,
+Google Tasks (when connected) and the week ahead from your calendar.
+
+**Learn** lists the lessons Runa taught you, newest first, with what you asked, the key points and examples, your quiz
+score and the next quiz date. **📝 Quiz me** quizzes you right there (answer in the box; it's the same conversation as
+in Telegram), and **Start the quiz** takes the ones that are due. Set or clear the daily quiz time there too. Also:
+your WaniKani level, reviews and items per stage, and recent kanji and words of the day.
+
 Only the people in `TELEGRAM_ALLOWED_USERS` / `LINE_ALLOWED_USERS` can sign in.
 

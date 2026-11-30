@@ -3,12 +3,12 @@ import { summarize as fastingSummary } from './fasting';
 import type { Google } from './google';
 import { bodyNumbers, totals as foodTotals } from './health';
 import { lang } from './i18n';
-import { dueLessons } from './lessons';
+import { dueLessons, quizPrompt } from './lessons';
 import { flowOf, periodOf, totals as moneyTotals } from './money';
 import type { Pictures } from './pictures';
-import { isDoneOn, markDone } from './reminders';
+import { DEFAULT_NAG_MINUTES, DEFAULT_STOP_AT, isDoneOn, markDone } from './reminders';
 import type { Store } from './store';
-import { localClock } from './time';
+import { localClock, parseHHMM, REPEATS, zonedTime, type Repeat } from './time';
 import { resolveCity } from './tools';
 import { airQuality, describeCode, forecast } from './weather';
 import { fetchWaniKani } from './wanikani';
@@ -24,8 +24,23 @@ export interface ApiDeps {
   now?: () => Date;
   /** Outside lookups, replaceable in tests. */
   fetchWeather?: () => Promise<TodayWeather | null>;
-  fetchWaniKani?: () => Promise<{ reviews: number; lessons: number; level: number } | null>;
+  fetchWaniKani?: () => Promise<WaniKaniView | null>;
   fetchEvents?: (from: Date, to: Date) => Promise<{ summary: string; start: string; end: string }[] | null>;
+  /** A chat turn with the AI in the user's chat (the same history as Telegram); pictures it drew come back too. */
+  chat?: (chatKey: string, text: string, forAi?: string) => Promise<ChatReply>;
+}
+
+export interface ChatReply {
+  text: string;
+  pictures: { mimeType: string; data: string }[];
+}
+
+export interface WaniKaniView {
+  reviews: number;
+  lessons: number;
+  level: number;
+  /** Items per SRS group: apprentice, guru, master, enlightened, burned. */
+  groups?: number[];
 }
 
 export interface TodayWeather {
@@ -72,9 +87,11 @@ export function apiRoutes(deps: ApiDeps): Route[] {
   const wanikani =
     deps.fetchWaniKani ??
     (deps.cfg.wanikaniToken
-      ? cached(10 * 60_000, async () => {
+      ? cached(10 * 60_000, async (): Promise<WaniKaniView> => {
           const s = await fetchWaniKani(deps.cfg.wanikaniToken);
-          return { reviews: s.reviewsAvailable, lessons: s.lessonsAvailable, level: s.level };
+          const c = s.stageCounts;
+          const sum = (a: number, b: number) => c.slice(a, b + 1).reduce((n, x) => n + (x ?? 0), 0);
+          return { reviews: s.reviewsAvailable, lessons: s.lessonsAvailable, level: s.level, groups: [sum(1, 4), sum(5, 6), c[7] ?? 0, c[8] ?? 0, c[9] ?? 0] };
         })
       : async () => null);
   const events =
@@ -148,9 +165,198 @@ export function apiRoutes(deps: ApiDeps): Route[] {
       quiz: { due: due.length, topics: due.slice(0, 3).map((l) => ({ id: l.id, topic: l.topic })), total: lessons.length },
       money: { today: Math.round(todaySpent), month: Math.round(month.spent), budget: budget.monthly ?? null, label: p.label, any: txns.length > 0 },
       weather: w,
-      wanikani: wk,
+      wanikani: wk && { reviews: wk.reviews, lessons: wk.lessons, level: wk.level },
       calendar: ev,
     };
+  }
+
+  const chat = async (user: WebUser, text: string, forAi?: string): Promise<ChatReply> => {
+    if (!deps.chat) throw new HttpError(503, 'Chat is not available');
+    return deps.chat(user.chatKey, text, forAi);
+  };
+
+  // --- Learn: lessons, quizzes, kanji/word history, WaniKani ---
+  function learnRoutes(): Route[] {
+    return [
+      {
+        method: 'GET',
+        path: '/learn',
+        run: async ({ user }) => {
+          const day = localClock(now(), tz).day;
+          const lessons = store.lessons(user.chatKey);
+          const h = store.japaneseHistory();
+          return {
+            json: {
+              day,
+              lessons: [...lessons].reverse().map((l) => ({
+                id: l.id,
+                topic: l.topic,
+                subject: l.subject,
+                asked: l.asked,
+                summary: l.summary,
+                points: l.points,
+                examples: l.examples,
+                taught: l.taught,
+                due: l.due,
+                isDue: l.due <= day,
+                stage: l.stage,
+                quizzes: l.quizzes.slice(-10),
+                right: l.quizzes.filter((q) => q.correct).length,
+              })),
+              kanji: h.kanji.slice(-30).reverse(),
+              words: h.words.slice(-30).reverse(),
+              wanikani: await within(wanikani(), 5000),
+              quizTime: store.settings().quizTime ?? null,
+              chat: !!deps.chat,
+            },
+          };
+        },
+      },
+      {
+        method: 'DELETE',
+        path: '/lessons/:id',
+        run: ({ user, params }) => {
+          const lessons = store.lessons(user.chatKey);
+          if (!lessons.some((l) => l.id === Number(params.id))) throw new HttpError(404, 'No such lesson');
+          store.setLessons(user.chatKey, lessons.filter((l) => l.id !== Number(params.id)));
+          return { json: { ok: true } };
+        },
+      },
+      {
+        method: 'POST',
+        path: '/quiz',
+        run: async ({ user, body }) => {
+          const lessons = store.lessons(user.chatKey);
+          const id = Number(body.lessonId);
+          const pick = id ? lessons.filter((l) => l.id === id) : dueLessons(lessons, localClock(now(), tz).day);
+          const prompt = id ? quizPrompt(pick, pick) : quizPrompt(pick, lessons);
+          if (!prompt) throw new HttpError(404, 'No lesson to quiz on');
+          return { json: await chat(user, id ? `/quiz #${id}` : '/quiz', prompt) };
+        },
+      },
+      {
+        method: 'POST',
+        path: '/chat',
+        run: async ({ user, body }) => {
+          const text = String(body.text ?? '').trim().slice(0, 4000);
+          if (!text) throw new HttpError(400, 'Empty message');
+          return { json: await chat(user, text) };
+        },
+      },
+      {
+        method: 'PUT',
+        path: '/quiz-time',
+        run: ({ body }) => {
+          const raw = body.time === null || body.time === '' ? null : String(body.time);
+          if (raw !== null && parseHHMM(raw) === null) throw new HttpError(400, 'Use HH:MM');
+          store.updateSettings({ quizTime: raw === null ? undefined : raw.padStart(5, '0') });
+          return { json: { quizTime: store.settings().quizTime ?? null } };
+        },
+      },
+    ];
+  }
+
+  // --- Plan: reminders (with their done records), to-dos, Google Tasks, the week's calendar ---
+  const record14 = (doneDays: string[] | undefined) => {
+    const out: { day: string; done: boolean }[] = [];
+    for (let i = 13; i >= 0; i--) {
+      const d = localClock(new Date(now().getTime() - i * 864e5), tz).day;
+      out.push({ day: d, done: !!doneDays?.includes(d) });
+    }
+    return out;
+  };
+  function planRoutes(): Route[] {
+    const gtasks = deps.google?.has('tasks') ? deps.google : null;
+    return [
+      {
+        method: 'GET',
+        path: '/plan',
+        run: async ({ user }) => {
+          const at = now();
+          const day = localClock(at, tz).day;
+          const week = new Date(at.getTime() + 7 * 864e5);
+          const [tasks, ev] = await Promise.all([gtasks ? within(gtasks.tasks().catch(() => null), 5000) : null, within(events(at, week).catch(() => null), 5000)]);
+          return {
+            json: {
+              day,
+              reminders: store
+                .reminders(user.chatKey)
+                .sort((a, b) => a.dueAt.localeCompare(b.dueAt))
+                .map((r) => ({ ...reminderView(r, day), everyMin: r.untilDone?.everyMin ?? null, stopAt: r.untilDone?.stopAt ?? null, record: r.untilDone || r.doneDays?.length ? record14(r.doneDays) : null })),
+              ended: store
+                .endedReminders(user.chatKey)
+                .filter((r) => r.doneDays?.length)
+                .map((r) => ({ id: r.id, text: r.text, endedAt: r.endedAt ?? null, record: record14(r.doneDays) })),
+              todos: store.todos(user.chatKey).map((x) => ({ id: x.id, title: x.title })),
+              tasks: tasks === null ? null : tasks.map((x) => ({ id: x.id, title: x.title, due: x.due ?? null })),
+              events: ev,
+            },
+          };
+        },
+      },
+      {
+        method: 'POST',
+        path: '/reminders',
+        run: ({ user, body }) => {
+          const text = String(body.text ?? '').trim().slice(0, 1000);
+          const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(String(body.at ?? ''));
+          if (!text || !m) throw new HttpError(400, 'Need text and a time');
+          const at = zonedTime(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]), tz);
+          if (at.getTime() <= now().getTime()) throw new HttpError(400, 'That time has passed');
+          const repeat = ((REPEATS as readonly string[]).includes(String(body.repeat)) ? String(body.repeat) : 'none') as Repeat;
+          const every = Math.min(360, Math.max(15, Math.round(Number(body.everyMin) || DEFAULT_NAG_MINUTES)));
+          const stop = parseHHMM(String(body.stopAt ?? '')) !== null ? String(body.stopAt).padStart(5, '0') : DEFAULT_STOP_AT;
+          const r = store.addReminder(user.chatKey, text, at, repeat, body.untilDone === true ? { everyMin: every, stopAt: stop } : undefined);
+          return { status: 201, json: reminderView(r, localClock(now(), tz).day) };
+        },
+      },
+      {
+        method: 'DELETE',
+        path: '/reminders/:id',
+        run: ({ user, params }) => {
+          if (!store.removeReminder(user.chatKey, Number(params.id))) throw new HttpError(404, 'No such reminder');
+          return { json: { ok: true } };
+        },
+      },
+      {
+        method: 'POST',
+        path: '/todos',
+        run: ({ user, body }) => {
+          const title = String(body.title ?? '').trim().slice(0, 300);
+          if (!title) throw new HttpError(400, 'Empty to-do');
+          const x = store.addTodo(user.chatKey, title);
+          return { status: 201, json: { id: x.id, title: x.title } };
+        },
+      },
+      {
+        method: 'POST',
+        path: '/todos/:id/done',
+        run: ({ user, params }) => {
+          if (!store.completeTodo(user.chatKey, Number(params.id))) throw new HttpError(404, 'No such to-do');
+          return { json: { ok: true } };
+        },
+      },
+      {
+        method: 'POST',
+        path: '/tasks',
+        run: async ({ body }) => {
+          if (!gtasks) throw new HttpError(503, 'Google Tasks is not connected');
+          const title = String(body.title ?? '').trim().slice(0, 300);
+          if (!title) throw new HttpError(400, 'Empty task');
+          const x = await gtasks.addTask(title);
+          return { status: 201, json: { id: x.id, title: x.title, due: x.due ?? null } };
+        },
+      },
+      {
+        method: 'POST',
+        path: '/tasks/:id/done',
+        run: async ({ params }) => {
+          if (!gtasks) throw new HttpError(503, 'Google Tasks is not connected');
+          await gtasks.completeTask(params.id);
+          return { json: { ok: true } };
+        },
+      },
+    ];
   }
 
   return [
@@ -174,5 +380,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
         return { file: { data: p.data, type: p.mimeType } };
       },
     },
+    ...learnRoutes(),
+    ...planRoutes(),
   ];
 }

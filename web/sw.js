@@ -1,8 +1,8 @@
 // Runa's service worker: the app works offline with what it last saw.
 // Network first for everything (so updates show at once), the cache only when the network fails.
 // API calls that change something are never cached.
-const CACHE = 'runa-v1';
-const SHELL = ['/app/', '/app/app.css', '/app/app.js', '/app/i18n.js', '/app/views/today.js', '/app/views/soon.js', '/app/manifest.webmanifest', '/app/icons/icon-192.png'];
+const CACHE = 'runa-v2';
+const SHELL = ['/app/', '/app/app.css', '/app/app.js', '/app/i18n.js', '/app/views/today.js', '/app/views/soon.js', '/app/views/learn.js', '/app/views/plan.js', '/app/chat.js', '/app/manifest.webmanifest', '/app/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -409,3 +409,213 @@ h1 {
     padding-top: 74px;
   }
 }
+
+/* --- chat --- */
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.msgs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.msg {
+  display: flex;
+  flex-direction: column;
+  max-width: 86%;
+}
+.msg.me {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+.msg.bot {
+  align-self: flex-start;
+}
+.bubble {
+  padding: 9px 13px;
+  border-radius: 16px;
+  background: var(--page);
+  box-shadow: 0 0 0 1px var(--ring);
+  overflow-wrap: anywhere;
+}
+.msg.me .bubble {
+  background: var(--brand);
+  color: var(--brand-ink);
+  box-shadow: none;
+}
+.msg.typing .bubble {
+  color: var(--ink-2);
+}
+.pic {
+  max-width: 100%;
+  border-radius: 14px;
+  margin-bottom: 4px;
+}
+.composer {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.composer textarea {
+  flex: 1;
+  resize: none;
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 0;
+  box-shadow: 0 0 0 1px var(--ring);
+  border-radius: 20px;
+  padding: 9px 14px;
+  min-height: 40px;
+}
+.composer .btn {
+  width: 44px;
+  padding: 0;
+}
+
+/* --- forms --- */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.field input,
+.field select,
+.inline input {
+  font: inherit;
+  font-size: 15px;
+  color: var(--ink);
+  background: var(--page);
+  border: 0;
+  box-shadow: 0 0 0 1px var(--ring);
+  border-radius: 10px;
+  padding: 9px 11px;
+  min-height: 40px;
+}
+.row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.row .field {
+  flex: 1;
+  min-width: 120px;
+}
+.inline {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.inline input {
+  flex: 1;
+  min-width: 0;
+}
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 10px;
+}
+.icon-del {
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-size: 18px;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+details.card > summary {
+  cursor: pointer;
+  list-style: none;
+}
+details.card > summary::-webkit-details-marker {
+  display: none;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 99px;
+  box-shadow: 0 0 0 1px var(--ring);
+}
+
+/* A done record: one square per day, filled when done (one hue on its own track). */
+.strip {
+  display: flex;
+  gap: 3px;
+  margin: 6px 0 2px;
+}
+.strip i {
+  flex: 1;
+  max-width: 18px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--accent-track);
+}
+.strip i.on {
+  background: var(--accent);
+}
+.lesson-body ul {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+.lesson-body .ex {
+  margin: 4px 0;
+  padding: 6px 10px;
+  background: var(--page);
+  border-radius: 10px;
+}
+.kana {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kana span {
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: var(--page);
+  box-shadow: 0 0 0 1px var(--ring);
+  font-size: 18px;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  text-align: center;
+}
+.stats b {
+  display: block;
+  font-size: 18px;
+}
+.stats span {
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.check.round {
+  min-width: 34px;
+  width: 34px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink-2);
+  box-shadow: 0 0 0 1.5px var(--ring);
+}
