@@ -5,6 +5,7 @@ import type { ReviewSession } from './review';
 import type { Character } from './character';
 import type { Lesson } from './lessons';
 import type { Repeat } from './time';
+import type { FastingData, FastingPlan, FastMark } from './fasting';
 
 /** One remembered turn. Only plain text is kept between turns (see agent.ts for why). */
 export interface Turn {
@@ -223,6 +224,8 @@ interface Data {
   budgets: Record<string, Budget>;
   /** Gmail message ids already read for transactions. */
   moneySeen: string[];
+  /** Intermittent fasting plan and marks, per chat. */
+  fasting: Record<string, FastingData>;
 }
 
 const empty = (): Data => ({
@@ -246,6 +249,7 @@ const empty = (): Data => ({
   foodDb: {},
   budgets: {},
   moneySeen: [],
+  fasting: {},
 });
 
 /**
@@ -528,6 +532,37 @@ export class Store {
       this.save();
     }
     return f;
+  }
+
+  // --- intermittent fasting ---
+
+  fasting(chatKey: string): FastingData {
+    return this.data.fasting[chatKey] ?? { marks: [] };
+  }
+
+  /** Sets the plan, or removes it with undefined (the marks stay). */
+  setFastingPlan(chatKey: string, plan: FastingPlan | undefined) {
+    const f = this.fasting(chatKey);
+    this.data.fasting[chatKey] = plan ? { ...f, plan } : { marks: f.marks };
+    this.save();
+  }
+
+  addFastMark(chatKey: string, mark: FastMark) {
+    const f = this.fasting(chatKey);
+    const marks = [...f.marks, mark].sort((a, b) => a.ts.localeCompare(b.ts)).slice(-500);
+    this.data.fasting[chatKey] = { ...f, marks };
+    this.save();
+  }
+
+  /** Removes the newest mark (by time). */
+  removeLastFastMark(chatKey: string): FastMark | null {
+    const f = this.fasting(chatKey);
+    const last = f.marks.at(-1) ?? null;
+    if (last) {
+      this.data.fasting[chatKey] = { ...f, marks: f.marks.slice(0, -1) };
+      this.save();
+    }
+    return last;
   }
 
   body(chatKey: string): BodyProfile {

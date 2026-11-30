@@ -20,6 +20,7 @@ import { checkDays, DEFAULT_NAG_MINUTES, DEFAULT_STOP_AT, endedLine, markDone, r
 import { airQuality, forecast, formatWeather, geocode } from './weather';
 import { fetchWaniKani } from './wanikani';
 import type { Hermes } from './hermes';
+import { fastingReport, markFast, parsePlan, parseWhen, summarize } from './fasting';
 
 /** Context a tool call runs in: which chat asked, and what is connected. */
 export interface ToolContext {
@@ -215,6 +216,31 @@ const HEALTH: ToolSpec[] = [
     }),
   },
   { name: 'body_stats', description: "The user's BMI, BMR, daily calorie burn and target, and recent weight history.", parameters: obj({}) },
+  {
+    name: 'fasting_status',
+    description:
+      "The user's intermittent fasting: plan and eating window, how long they have fasted since their last bite, the fasts of the last 7 days and their streak. Fasts are measured from the food diary.",
+    parameters: obj({}),
+  },
+  {
+    name: 'fasting_mark',
+    description:
+      'Record that the user started a fast (had their last bite) or ended it (broke the fast) without logging food, e.g. "starting my fast now", "broke my fast at 11:30". ' +
+      'When they tell you what they ate, log the food instead: food entries already count.',
+    parameters: obj({
+      kind: oneOf(['start', 'end'], 'start = last bite before fasting; end = broke the fast.'),
+      at: str('When, ISO 8601 with offset, or "" for now.'),
+    }),
+  },
+  {
+    name: 'fasting_plan',
+    description: "Set or change the user's intermittent fasting plan, eating window and window reminders, or remove the plan.",
+    parameters: obj({
+      plan: str('"16:8", "14:10", "18:6", "20:4", "omad", or "off" to remove the plan.'),
+      window_start: str('When the eating window opens, "HH:MM", or "" to keep the current one (or have none).'),
+      reminders: oneOf(['', 'on', 'off'], 'Messages when the window opens and 30 minutes before it closes; "" keeps the current setting.'),
+    }),
+  },
 ];
 
 const WATCH: ToolSpec[] = [
@@ -781,6 +807,31 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         const day = /^\d{4}-\d{2}-\d{2}$/.test(s('date')) ? s('date') : localDay(now, tz);
         const nums = bodyNumbers(ctx.store.body(ctx.chatKey), Number(day.slice(0, 4)));
         return ok(formatFoodDay(ctx.store.food(ctx.chatKey, day), 'missing' in nums ? null : nums.target, day === localDay(now, tz) ? 'Today' : day));
+      }
+      case 'fasting_status':
+        return ok(fastingReport(summarize(ctx.store.fasting(ctx.chatKey), ctx.store.food(ctx.chatKey), now, tz), now, tz));
+      case 'fasting_mark': {
+        const kind = s('kind') === 'start' ? 'start' : 'end';
+        const at = parseWhen(s('at'), now, tz);
+        if (!at) return fail('Give the time as ISO 8601 with offset (not in the future), or "" for now.');
+        markFast(ctx.store, ctx.chatKey, kind, at, now, tz);
+        const report = fastingReport(summarize(ctx.store.fasting(ctx.chatKey), ctx.store.food(ctx.chatKey), now, tz), now, tz);
+        return ok(`Recorded: fast ${kind === 'start' ? 'started' : 'ended'} at ${formatTime(at, tz)}.\n${report}`);
+      }
+      case 'fasting_plan': {
+        const old = ctx.store.fasting(ctx.chatKey).plan;
+        if (/^(off|none|remove)$/i.test(s('plan'))) {
+          ctx.store.setFastingPlan(ctx.chatKey, undefined);
+          return ok('Fasting plan removed; the history stays.');
+        }
+        const hours = s('plan') ? parsePlan(s('plan')) : (old?.fastHours ?? null);
+        if (hours === null) return fail('Plan must be like "16:8", "14:10", "18:6", "20:4" or "omad".');
+        const ws = s('window_start');
+        if (ws && parseHHMM(ws) === null) return fail('window_start must be "HH:MM".');
+        const windowStart = ws || old?.windowStart;
+        const reminders = s('reminders') ? s('reminders') === 'on' : ws ? true : (old?.reminders ?? true);
+        ctx.store.setFastingPlan(ctx.chatKey, { fastHours: hours, ...(windowStart ? { windowStart, reminders } : {}) });
+        return ok(`Plan saved.\n${fastingReport(summarize(ctx.store.fasting(ctx.chatKey), ctx.store.food(ctx.chatKey), now, tz), now, tz)}`);
       }
       case 'food_log_remove': {
         const f = ctx.store.removeFood(ctx.chatKey, Number(a.id));

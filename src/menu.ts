@@ -30,6 +30,7 @@ export const MENU: [string, string, string][] = [
   ['budget', 'Spending this month and budgets', 'รายจ่ายเดือนนี้และงบประมาณ'],
   ['food', "Today's food and calories", 'อาหารและแคลอรี่วันนี้'],
   ['fooddb', 'Your food database (barcodes, labels)', 'ฐานข้อมูลอาหารของคุณ (บาร์โค้ด ฉลาก)'],
+  ['fast', 'Intermittent fasting: timer, plan, streak', 'อดอาหารแบบ IF: จับเวลา แผน สถิติต่อเนื่อง'],
   ['bmi', 'BMI, BMR and calorie target', 'BMI, BMR และเป้าหมายแคลอรี่'],
   ['profile', 'Your body profile', 'ข้อมูลร่างกายของคุณ'],
   ['weight', 'Log or show your weight', 'บันทึกหรือดูน้ำหนัก'],
@@ -68,7 +69,7 @@ export const MENU: [string, string, string][] = [
 ];
 
 /** Other names for listed commands (not shown in the menu, to keep it short). */
-export const MENU_ALIASES = ['start', 'money', 'pref', 'limits', 'cap', 'remotopic', 'deltopic', 'style', 'rdone', 'picture'];
+export const MENU_ALIASES = ['start', 'money', 'pref', 'limits', 'cap', 'remotopic', 'deltopic', 'style', 'rdone', 'picture', 'fasting'];
 
 export function menuFor(lang: Lang): { command: string; description: string }[] {
   return MENU.map(([command, en, th]) => ({ command, description: lang === 'th' ? th : en }));

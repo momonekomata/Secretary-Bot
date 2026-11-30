@@ -2,6 +2,7 @@ import { deflateRawSync } from 'node:zlib';
 import type { HealthDb } from './healthdb';
 import { t } from './i18n';
 import { flowOf } from './money';
+import { eatingMoments, pastFasts } from './fasting';
 import type { Store } from './store';
 import { formatTime, localClock } from './time';
 
@@ -93,6 +94,12 @@ export function buildExport(store: Store, db: HealthDb, chatKey: string, timeZon
   const foodDb = store.foodDb(chatKey);
   const usage = store.usage();
   const clock = (iso: string) => localClock(new Date(iso), timeZone);
+  const fasting = store.fasting(chatKey);
+  const fasts = pastFasts(eatingMoments(food, fasting.marks), now);
+  const stamp = (ms: number) => {
+    const c = localClock(new Date(ms), timeZone);
+    return `${c.day} ${String(c.hour).padStart(2, '0')}:${String(c.minute).padStart(2, '0')}`;
+  };
 
   const files = [
     {
@@ -156,6 +163,13 @@ export function buildExport(store: Store, db: HealthDb, chatKey: string, timeZon
     },
     { name: 'memories.csv', data: csv(['id', 'saved', 'memory'], memories.map((m) => [m.id, m.createdAt.slice(0, 10), m.text])) },
     {
+      name: 'fasting.csv',
+      data: csv(
+        ['start', 'end', 'hours'],
+        fasts.map((f) => [stamp(f.start), stamp(f.end), (Math.round(f.hours * 100) / 100).toFixed(2)]),
+      ),
+    },
+    {
       name: 'ai_usage.csv',
       data: csv(['time', 'kind', 'model', 'input_tokens', 'output_tokens', 'cost_usd'], usage.map((u) => [u.ts, u.kind, u.model, u.input + u.cacheRead + u.cacheWrite, u.output, u.cost.toFixed(6)])),
     },
@@ -163,7 +177,7 @@ export function buildExport(store: Store, db: HealthDb, chatKey: string, timeZon
       name: 'profile_and_settings.json',
       data: Buffer.from(
         JSON.stringify(
-          { exportedAt: now.toISOString(), timeZone, bodyProfile: store.body(chatKey), budget: store.budget(chatKey), settings: store.settings(), todos: store.todos(chatKey), reminders: store.reminders(chatKey), healthImports: db.imports() },
+          { exportedAt: now.toISOString(), timeZone, bodyProfile: store.body(chatKey), budget: store.budget(chatKey), settings: store.settings(), todos: store.todos(chatKey), reminders: store.reminders(chatKey), fastingPlan: fasting.plan ?? null, healthImports: db.imports() },
           null,
           2,
         ),
@@ -171,21 +185,21 @@ export function buildExport(store: Store, db: HealthDb, chatKey: string, timeZon
     },
   ];
 
-  const stamp = localClock(now, timeZone).day;
+  const today = localClock(now, timeZone).day;
   return {
-    name: `secretary-bot-export-${stamp}.zip`,
+    name: `secretary-bot-export-${today}.zip`,
     data: zip(files, now),
     summary: t(
       `💾 Your data as of ${formatTime(now, timeZone)}:\n` +
         `• food_diary.csv: ${food.length} entries\n• food_database.csv: ${foodDb.length} foods\n• weight.csv: ${weights.length} weigh-ins\n• money.csv: ${money.length} transactions\n` +
         `• health_daily.csv: ${days.length} days (sleep, steps, calories, heart rate, weight…)\n` +
-        `• workouts.csv, samsung_food_log.csv, memories.csv (${memories.length}), ai_usage.csv\n` +
+        `• workouts.csv, samsung_food_log.csv, memories.csv (${memories.length}), fasting.csv (${fasts.length} fasts), ai_usage.csv\n` +
         '• profile_and_settings.json: body profile, budget, personality, preferences, to-dos, reminders\n' +
         'CSV files open in Excel, Google Sheets or Numbers.',
       `💾 ข้อมูลของคุณ ณ ${formatTime(now, timeZone)}:\n` +
         `• food_diary.csv: ${food.length} รายการ\n• food_database.csv: อาหาร ${foodDb.length} รายการ\n• weight.csv: ชั่งน้ำหนัก ${weights.length} ครั้ง\n• money.csv: ${money.length} รายการ\n` +
         `• health_daily.csv: ${days.length} วัน (การนอน ก้าวเดิน แคลอรี่ อัตราการเต้นของหัวใจ น้ำหนัก…)\n` +
-        `• workouts.csv, samsung_food_log.csv, memories.csv (${memories.length}), ai_usage.csv\n` +
+        `• workouts.csv, samsung_food_log.csv, memories.csv (${memories.length}), fasting.csv (${fasts.length} ครั้ง), ai_usage.csv\n` +
         '• profile_and_settings.json: ข้อมูลร่างกาย งบประมาณ บุคลิก สิ่งที่ตั้งค่าไว้ สิ่งที่ต้องทำ และการเตือน\n' +
         'ไฟล์ CSV เปิดได้ใน Excel, Google Sheets หรือ Numbers',
     ),

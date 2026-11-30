@@ -124,6 +124,9 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | `/bmi` | BMI, BMR, daily burn and calorie target |
 | `/profile` | Your body profile (and how to change it) |
 | `/weight 65.5` | Log today's weight; `/weight` alone shows recent weights |
+| `/fast` | Intermittent fasting: how long you've fasted, the last 7 days and your streak |
+| `/fast start [HH:MM]` · `/fast end [HH:MM]` | Mark your last bite, or breaking your fast, without logging food (`/fast undo` removes the last mark) |
+| `/fast plan 16:8 12:00` | Set a plan (14:10, 16:8, 18:6, 20:4, omad) and when your eating window opens; `/fast plan off`, `/fast reminders off` |
 | `/health [days]` | Watch data for the last days (default 2, up to 14) |
 | `/healthimport` | Import a Samsung Health export from Google Drive (`/healthimport status` shows progress) |
 | `/healthconnect` | Import the newest Health Connect export from the NAS folder now (it also runs every night) |
@@ -256,7 +259,7 @@ These go to the chats listed in `BOT_NOTIFY_CHATS`. Times are in your time zone;
 | When (default) | Message | Setting |
 |---|---|---|
 | 07:00 | Weather and air quality | `WEATHER_TIME` |
-| 08:00 | **Morning briefing**: weather, today's calendar, important unread email, tasks, news, food diary, money, sleep and steps, WaniKani | `BRIEFING_TIME` |
+| 08:00 | **Morning briefing**: weather, today's calendar, important unread email, tasks, news, food diary, fasting, money, sleep and steps, WaniKani | `BRIEFING_TIME` |
 | 12:00 | Kanji and word of the day | `JAPANESE_TIME` |
 | Friday 16:00 | Weekend planner | `WEEKEND_PLANNER_TIME`, `WEEKEND_PLANNER_DAY` |
 | 21:00 | Money check: new transactions found in Gmail, budget warnings | `MONEY_CHECK_TIME` |
@@ -265,6 +268,7 @@ These go to the chats listed in `BOT_NOTIFY_CHATS`. Times are in your time zone;
 | Hourly | Air quality alert (if over your threshold, once a day) | `AQI_ALERT_THRESHOLD` |
 | Hourly | New smart-scale weigh-ins copied into your weight history | — |
 | Chosen hour | WaniKani nudge if reviews are waiting (optional) | `BOT_DAILY_NUDGE_HOUR` |
+| Your eating window | Fasting: window open, and 30 minutes before it closes (with a fasting plan) | `/fast plan 16:8 12:00`, `/fast reminders off` |
 
 Send `/brief` to get the morning briefing any time.
 
@@ -341,6 +345,23 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
   - a calorie target (you can also set your own)
 - **Weight:** `/weight 65.5` logs it. Smart-scale weigh-ins from your watch data are added automatically.
 - Health numbers are estimates, not medical advice.
+
+### Intermittent fasting
+
+The bot measures your fasts from the food diary, so logging what you eat is all it needs:
+
+- A **fast** is the time from your last bite to your next one, when it's 8 hours or more. Drinks under 20 kcal (water,
+  black coffee, plain tea) don't break it.
+- If you don't log a meal, tell the bot instead: "starting my fast now", "broke my fast at 11:30", or `/fast start`
+  and `/fast end 11:30`. After `/fast end`, the time until `/fast start` counts as your eating window, not as a fast.
+- **Plan:** `/fast plan 16:8 12:00` sets 16 hours of fasting with the eating window from 12:00 to 20:00 (also 14:10, 18:6,
+  20:4 and omad). With a window time you get a message when it opens (with how long you fasted) and 30 minutes before it
+  closes. `/fast reminders off` stops those; `/fast plan off` removes the plan and keeps the history.
+- `/fast` shows how long you've fasted so far, when you reach your goal, the fasts of the last 7 days (✅ = goal reached)
+  and your **streak** of days in a row that reached the goal.
+- Ask in chat too ("how is my fasting this week?"). The morning briefing has a one-line fasting note, and `/export`
+  includes `fasting.csv`.
+- Only logged meals count: a meal you forget to log makes a fast look longer than it was.
 
 ---
 
@@ -541,7 +562,7 @@ Everything is stored on **your NAS**, in the `data` folder next to `docker-compo
 
 | File | Contents |
 |---|---|
-| `store.json` | Settings, personality, preferences, conversation history, memories, to-dos, reminders, food diary, body profile, weights, money and budgets, WaniKani review in progress, AI usage log |
+| `store.json` | Settings, personality, preferences, conversation history, memories, to-dos, reminders, food diary, body profile, weights, fasting plan and marks, money and budgets, WaniKani review in progress, AI usage log |
 | `healthdb.json` | Daily health history (Health Sync + Samsung import) |
 | `token.json`, `credentials.json` | Google connection |
 | `.env` | Your keys and settings |
@@ -551,8 +572,8 @@ Everything is stored on **your NAS**, in the `data` folder next to `docker-compo
 - **Back up** `docker/secretary-bot/data` with Synology Hyper Backup (or snapshots).
 - **`/export`** sends a .zip you can open in Excel, Google Sheets or Numbers (Thai text displays correctly). It contains:
   - `food_diary.csv`, `weight.csv`, `health_daily.csv`, `workouts.csv`
-  - `samsung_food_log.csv`, `money.csv`, `memories.csv`, `ai_usage.csv`
-  - `profile_and_settings.json`
+  - `samsung_food_log.csv`, `money.csv`, `memories.csv`, `fasting.csv`, `ai_usage.csv`
+  - `profile_and_settings.json` (including your fasting plan)
 
 ---
 

@@ -6,6 +6,7 @@ import { characterPrompt, isBirthday, type Character } from './character';
 import type { Pictures } from './pictures';
 import type { Hermes } from './hermes';
 import { lessonsNote } from './lessons';
+import { fastingNote, summarize } from './fasting';
 import { HealthData, HealthDb } from './healthdb';
 import { t } from './i18n';
 import { HealthSync } from './healthsync';
@@ -100,7 +101,9 @@ export function systemPrompt(cfg: Pick<Config, 'botName' | 'persona'>, google: b
       'For food without a barcode that isn\'t in the personal database yet: for Thai dishes, prefer the Thai Food Composition Database of the Institute of Nutrition, Mahidol University (INMU, inmu.mahidol.ac.th/thaifcd), found with web search: pass the food\'s page link (it has "id=" and a number) to thaifcd_food, which reads the exact values and saves them; ' +
       'for ingredients and international foods use usda_food_search (source "usda"). Say briefly where the numbers come from. Once a dish is saved, reuse it instead of searching again. ' +
       'You can work out BMI, BMR and calorie targets from their body profile, and read their Samsung watch data (steps, heart rate, SpO2, ' +
-      'workouts, smart-scale readings) with watch_health_data when connected. Health numbers are estimates, not medical advice; be encouraging, never judgemental, and suggest a doctor for anything worrying.',
+      'workouts, smart-scale readings) with watch_health_data when connected. ' +
+      'You also track intermittent fasting, measured from the food diary: answer with fasting_status, record a fast started or broken without food details with fasting_mark, and set plans with fasting_plan. ' +
+      'Health numbers are estimates, not medical advice; be encouraging, never judgemental, and suggest a doctor for anything worrying.',
     'You also look after the user\'s money. When they send a payment or transfer slip (Thai bank apps, PromptPay, e-wallets, เป๋าตัง) or a receipt, ' +
       'read the date and time (Thai slips use the Buddhist year: 2569 = 2026), the amount actually paid, the shop or person paid, the account it came from and the reference number, ' +
       'and log it with money_log without asking first (several slips go in one call). For co-pay schemes such as ไทยช่วยไทย 60/40, log what the user paid and put the scheme\'s share in discount. ' +
@@ -344,6 +347,7 @@ export class Agent {
         ? "Today is your birthday (from your character sheet)! You may mention it once, in character, if it fits; don't make every reply about it."
         : '',
       this.foodNote(chatKey),
+      fastingNote(summarize(this.store.fasting(chatKey), this.store.food(chatKey), this.now(), this.cfg.timezone), this.now(), this.cfg.timezone),
       lessonsNote(this.store.lessons(chatKey), localDay(this.now(), this.cfg.timezone)),
       mems.length ? `What you remember about the user:\n${mems.map((m) => `#${m.id} ${m.text}`).join('\n')}` : 'You have no saved memories about this user yet.',
     ]
