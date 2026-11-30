@@ -594,6 +594,7 @@ Edit `data/.env` on the NAS, then restart the container. Only the first group is
 | `PUBLIC_URL` | — | Public address, needed for LINE and LINE file links |
 | `TELEGRAM_API_URL` | `https://api.telegram.org` | A relay to Telegram, for when your internet connection to it is unreliable |
 | `HERMES_URL` / `HERMES_API_KEY` | off | Hermes Agent's API server and its `API_SERVER_KEY` (see [Hermes](#20-hermes-tasks-on-your-server)) |
+| `BOT_API_KEY` | off | Key for the bot's own API, so Hermes can ask the bot things and post in your chat (see [Hermes talking to the bot](#hermes-talking-to-the-bot)) |
 
 ---
 
@@ -607,6 +608,7 @@ Edit `data/.env` on the NAS, then restart the container. Only the first group is
   - Money emails are read by an AI step that cannot take any actions.
 - **Hermes tasks need your tap:** the AI only prepares them, and a task never comes from an email, web page or file.
   Hermes asks again before a risky command.
+- **Hermes's questions to the bot are shown in your chat** (unless Hermes asks quietly) and need `BOT_API_KEY`.
 - The GitHub repository is public, but it contains only code. Your `.env`, `data/` and Google files are never uploaded.
 
 ---
@@ -670,3 +672,19 @@ April", or type `/hermes deep research <topic>`. The prepared task shows **🔬 
   the bot can reach.
 - Keep that port on a private network such as Tailscale, never the open internet: the key gives command access to the server.
 - Put the same key in the bot's `HERMES_API_KEY`, and `HERMES_URL=http://<server>:8642`, then restart the bot.
+
+### Hermes talking to the bot
+
+The other way round works too: Hermes can ask the bot things (your reminders, budget, food diary, calendar...) and post
+messages in your chat. Set `BOT_API_KEY` (for example `openssl rand -hex 32`) and give Hermes the same key and the bot's
+address. The bot uses the first chat in `BOT_NOTIFY_CHATS`.
+
+- **Ask:** `POST /api/ask` with `{"message": "..."}` answers with `{"reply": "..."}`. The bot answers as it would answer
+  you, with its tools, and you see **💬 Hermes asked me: …** with the answer in your chat. Send `"show": false` to keep it
+  out of the chat (it is still kept in the conversation).
+- **Post:** `POST /api/message` with `{"text": "..."}` shows **📨 From Hermes:** and the text in your chat, and the bot
+  remembers it, so you can ask about it.
+- `GET /api/ping` checks the key. Every call needs the header `Authorization: Bearer <BOT_API_KEY>`.
+- Questions from Hermes use the bot's AI and count towards `/stats` and `/limit`.
+- The bot can't hand a task back to Hermes from these calls, so the two can't loop.
+- Publish the bot's port (8787) only on your home network or Tailscale, never the open internet.

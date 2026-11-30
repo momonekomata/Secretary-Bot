@@ -139,6 +139,11 @@ export const config = {
     url: (process.env.HERMES_URL ?? '').trim().replace(/\/$/, ''),
     key: (process.env.HERMES_API_KEY ?? '').trim(),
   },
+  /**
+   * Key for the bot's own API (/api/ask, /api/message), so Hermes can talk back to the bot. Empty turns it off.
+   * Requests use the first chat of BOT_NOTIFY_CHATS.
+   */
+  apiKey: (process.env.BOT_API_KEY ?? '').trim(),
 
   /**
    * Gemini through Vertex AI (Google Cloud billing, so Cloud/trial credits apply): on when the service-account key

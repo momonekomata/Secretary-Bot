@@ -18,6 +18,7 @@ import { Maps } from './maps';
 import { modelInfo } from './models';
 import { Pictures } from './pictures';
 import { Hermes } from './hermes';
+import { PeerApi } from './peer';
 import { Scheduler } from './scheduler';
 import { Store } from './store';
 import { Telegram } from './telegram';
@@ -126,6 +127,11 @@ async function status(): Promise<string> {
         : `— ${off} (HERMES_URL, HERMES_API_KEY)`
     }`,
   );
+  lines.push(
+    peer.available
+      ? t('Bot API for Hermes (/api/ask, /api/message): ✅ on', 'API ของบอทสำหรับ Hermes (/api/ask, /api/message): ✅ เปิดอยู่')
+      : t(`Bot API for Hermes: — ${off} (BOT_API_KEY)`, `API ของบอทสำหรับ Hermes: — ${off} (BOT_API_KEY)`),
+  );
   const voiceMode = store.settings().voiceReplies ?? config.defaultVoiceReplies;
   const voiceState =
     voiceMode === 'off'
@@ -215,6 +221,16 @@ hermes.setSender(
 );
 // Tasks that were running when the bot last stopped (e.g. a long deep research during an update).
 if (hermes.available) hermes.resume();
+// The bot's own API, so Hermes can ask the bot things and post to the owner's chat (BOT_API_KEY).
+const peer = new PeerApi({
+  key: config.apiKey,
+  chatKey: config.notifyChats[0] ?? '',
+  agent,
+  send: (chatKey, text) => channels.send(chatKey, text),
+  remember: (chatKey, userSide, botSide) => store.appendExchange(chatKey, userSide, botSide, config.historyLimit),
+  log: console.log,
+});
+if (config.apiKey && !peer.available) console.warn('BOT_API_KEY is set, but the API needs a chat in BOT_NOTIFY_CHATS.');
 if (telegram) channels.add(telegram);
 if (line) channels.add(line);
 if (!telegram && !line) console.warn('Neither Telegram nor LINE is configured. See README.md.');
@@ -269,6 +285,11 @@ const server = createServer(async (req, res) => {
       }
       res.writeHead(200).end();
       void line.handleWebhook(JSON.parse(raw));
+      return;
+    }
+    if (path.startsWith('/api/')) {
+      const out = await peer.handle(req.method ?? 'GET', path, req.headers.authorization, req.method === 'POST' ? await readBody(req, 100_000) : '');
+      res.writeHead(out.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(out.body));
       return;
     }
     res.writeHead(404).end();
