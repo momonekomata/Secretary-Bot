@@ -740,5 +740,16 @@ score and the next quiz date. **📝 Quiz me** quizzes you right there (answer i
 in Telegram), and **Start the quiz** takes the ones that are due. Set or clear the daily quiz time there too. Also:
 your WaniKani level, reviews and items per stage, and recent kanji and words of the day.
 
+**Health**: the food diary day by day (‹ ›), with calories against your target and 🗑 to delete an entry; fasting
+with the last week's fasts against your goal; BMI, BMR and calorie target with a weight chart (the last 6 months);
+watch data for the last 14 days (steps, and sleep by stage: deep, REM, light, awake); and your food database (search by
+name, brand or barcode; 🗑 deletes).
+
+**Money**: a budget month (‹ › for earlier ones): spent against the budget, income, spending by day, by category
+(tap a category to see only its transactions) and each category's own budget. Change a transaction's category from its
+menu, or 🗑 delete it. **Scan email now** reads the last 14 days of receipts, card alerts and bills from Gmail.
+
+Every chart has a **Table** under it with the same numbers, and shows the value when you touch or focus a bar.
+
 Only the people in `TELEGRAM_ALLOWED_USERS` / `LINE_ALLOWED_USERS` can sign in.
 

@@ -117,3 +117,68 @@ describe('Plan API', () => {
     expect((await call('POST', '/tasks', { title: 'x' })).status).toBe(503);
   });
 });
+
+describe('Health API', () => {
+  it('gives the food diary by day, body numbers, weights and 14 days of watch data', async () => {
+    const { HealthDb } = await import('../healthdb');
+    const db = new HealthDb(null);
+    db.merge({ '2026-11-06': { steps: 9000, sleep: { asleepMin: 400, awakeMin: 20, lightMin: 240, deepMin: 70, remMin: 90, bedtime: '23:30', wake: '07:00' } }, '2026-10-01': { steps: 1 } }, true);
+    const { store, call } = await app({ healthDb: db });
+    const chat = 'telegram:1';
+    const e = store.addFood(chat, { ts: '2026-11-07T05:00:00Z', day: '2026-11-07', meal: 'lunch', name: 'Khao man gai', portion: '1 plate', kcal: 596, protein: 25, carbs: 70, fat: 20 });
+    store.addFood(chat, { ts: '2026-11-06T05:00:00Z', day: '2026-11-06', meal: 'dinner', name: 'Pad thai', portion: '1 plate', kcal: 600, protein: 20, carbs: 80, fat: 20 });
+    store.logWeight(chat, '2026-11-01', 55.4);
+    const today = (await call('GET', '/health')).json;
+    expect(today.food).toMatchObject({ kcal: 596, entries: [expect.objectContaining({ name: 'Khao man gai', meal: 'lunch' })] });
+    expect(today.weights).toEqual([{ day: '2026-11-01', kg: 55.4 }]);
+    expect(today.watch).toEqual([expect.objectContaining({ day: '2026-11-06', steps: 9000, sleep: expect.objectContaining({ deep: 70, rem: 90, light: 240, awake: 20 }) })]); // older days left out
+    expect(today.body.missing).toBeTruthy();
+    expect((await call('GET', '/health?day=2026-11-06')).json.food.kcal).toBe(600);
+    expect((await call('DELETE', `/food/${e.id}`)).status).toBe(200);
+    expect(store.food(chat, '2026-11-07')).toEqual([]);
+  });
+
+  it('searches and deletes the personal food database', async () => {
+    const { store, call } = await app();
+    const chat = 'telegram:1';
+    const saved = store.saveFood(chat, { name: 'Test crackers', brand: 'Acme', barcode: '8850000000001', serving: '1 pack (60 g)', kcal: 280, protein: 5, carbs: 40, fat: 11, source: 'label' });
+    expect((await call('GET', '/fooddb?q=acme')).json.items.map((f: { name: string }) => f.name)).toEqual(['Test crackers']);
+    expect((await call('GET', '/fooddb?q=nothing')).json.items).toEqual([]);
+    expect((await call('DELETE', `/fooddb/${saved.id}`)).status).toBe(200);
+  });
+});
+
+describe('Money API', () => {
+  it('sums the budget month by category and day, recategorises and deletes', async () => {
+    const { store, call } = await app();
+    const chat = 'telegram:1';
+    store.updateBudget(chat, { monthly: 20000, categories: { food: 6000 } });
+    const add = (day: string, amount: number, category: string, payee: string) => store.addMoney(chat, { ts: `${day}T05:00:00Z`, day, amount, category, payee, source: 'chat' });
+    const a = add('2026-11-02', 450, 'food', 'MK');
+    add('2026-11-07', 120, 'food', '7-Eleven');
+    add('2026-11-05', 2500, 'bills', 'Internet');
+    add('2026-11-01', 45000, 'salary', 'Employer');
+    add('2026-10-20', 999, 'shopping', 'Last month');
+    const m = (await call('GET', '/money')).json;
+    expect(m).toMatchObject({ back: 0, spent: 3070, income: 45000, budget: 20000 });
+    expect(m.categories.map((c: { key: string; spent: number; budget: number | null }) => [c.key, c.spent, c.budget])).toEqual([
+      ['bills', 2500, null],
+      ['food', 570, 6000],
+    ]);
+    expect(m.daily).toHaveLength(7); // 1–7 November
+    expect(m.daily.find((x: { day: string }) => x.day === '2026-11-05').spent).toBe(2500);
+    expect(m.txns.map((x: { payee: string }) => x.payee)).toEqual(['7-Eleven', 'Internet', 'MK', 'Employer']);
+    expect((await call('GET', '/money?category=food')).json.txns).toHaveLength(2);
+    expect((await call('GET', '/money?back=1')).json.spent).toBe(999);
+    expect((await call('PUT', `/money/${a.id}`, { category: 'nope' })).status).toBe(400);
+    expect((await call('PUT', `/money/${a.id}`, { category: 'shopping' })).status).toBe(200);
+    expect(store.money(chat).find((x) => x.id === a.id)!.category).toBe('shopping');
+    expect((await call('DELETE', `/money/${a.id}`)).status).toBe(200);
+    expect((await call('POST', '/money/scan')).status).toBe(503);
+  });
+
+  it('scans email when Gmail is connected', async () => {
+    const { call } = await app({ scanEmail: async () => 'Read 3 emails: 1 payment logged.' });
+    expect((await call('POST', '/money/scan')).json).toEqual({ summary: 'Read 3 emails: 1 payment logged.' });
+  });
+});

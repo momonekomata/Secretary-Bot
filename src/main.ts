@@ -16,6 +16,7 @@ import { JapaneseDaily } from './japanese';
 import { Reviews } from './review';
 import { Maps } from './maps';
 import { modelInfo } from './models';
+import { scanEmail, scanSummary } from './money';
 import { Pictures } from './pictures';
 import { WebApp } from './webapp';
 import { apiRoutes } from './webapi';
@@ -235,6 +236,10 @@ const webapp = new WebApp({
     botName: () => agent.botName,
     google,
     pictures: pictures.available ? pictures : null,
+    healthDb: agent.health.db,
+    scanEmail: google?.has('gmail')
+      ? async (chatKey) => scanSummary(await scanEmail({ google, store, extract: (i, d) => agent.extract(i, d, 'money') }, chatKey, { days: 14, now: new Date(), timeZone: config.timezone }))
+      : undefined,
     // The app's chat is the same conversation as Telegram. Pictures drawn on the way come back with the reply;
     // Hermes tasks the AI prepares need Telegram's Send button, so they're dropped here (as in the bot's own API).
     chat: async (chatKey, text, forAi) => {
