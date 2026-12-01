@@ -10,8 +10,10 @@ export function formatText(text) {
     .replace(/\n/g, '<br>');
 }
 
-function bubble(role, text, pictures = [], photos = [], mood = null) {
-  const pics = [...pictures.map((p) => `data:${p.mimeType};base64,${p.data}`), ...photos].map((src) => `<img class="pic" alt="" src="${esc(src)}">`).join('');
+function bubble(role, text, pictures = [], photos = [], mood = null, galleryIds = []) {
+  const pics =
+    [...pictures.map((p) => `data:${p.mimeType};base64,${p.data}`), ...photos].map((src) => `<img class="pic" alt="" src="${esc(src)}">`).join('') +
+    galleryIds.map((id) => `<img class="pic" alt="" data-src="/pictures/${esc(id)}">`).join('');
   const body = `${pics}${text ? `<div class="bubble">${formatText(text)}</div>` : ''}`;
   // Her replies show her face beside them: the reply's mood picture when it has one, else her profile picture.
   const face = role === 'bot' ? (mood?.pictureId ? `/pictures/${mood.pictureId}` : hasAvatar() ? '/avatar' : '') : '';
@@ -37,7 +39,7 @@ export async function shrink(file, max = 1600) {
  */
 export function chatPanel(el, { first = null, history = [], photos = false, placeholder = '' } = {}) {
   el.innerHTML = `<div class="chat">
-      <div class="msgs" aria-live="polite">${history.map((h) => bubble(h.role === 'user' ? 'me' : 'bot', h.text)).join('')}${first ? bubble('bot', first.text, first.pictures, [], first.mood) : ''}</div>
+      <div class="msgs" aria-live="polite">${history.map((h) => bubble(h.role === 'user' ? 'me' : 'bot', h.text, [], [], h.mood, h.pictures ?? [])).join('')}${first ? bubble('bot', first.text, first.pictures, [], first.mood) : ''}</div>
       <div class="attached" hidden></div>
       <form class="composer">
         ${photos ? `<label class="icon-btn" title="${esc(T('addPhoto'))}"><input type="file" accept="image/*" multiple hidden><span aria-hidden="true">📷</span><span class="sr">${esc(T('addPhoto'))}</span></label>` : ''}

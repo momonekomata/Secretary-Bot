@@ -234,6 +234,7 @@ const appChat = async (chatKey: string, text: string, forAi?: string, images?: {
   const reply = await agent.reply({ chatKey, text, fileText: forAi, images: images as ImageInput[] | undefined, kind: 'app' });
   agent.hermes?.take(chatKey);
   const pics = agent.pictures?.take(chatKey) ?? [];
+  store.notePictures(chatKey, pics.flatMap((p) => (p.id ? [p.id] : [])));
   // The app shows the mood picture beside the reply (always, whatever the Telegram setting).
   const mood = agent.takeMood(chatKey);
   const moodId = mood ? store.settings().moodPictures?.[mood] : undefined;

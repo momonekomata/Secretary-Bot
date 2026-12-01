@@ -20,6 +20,8 @@ export interface Picture {
   mimeType: string;
   /** Anything the model said alongside the image. */
   caption: string;
+  /** Its gallery id, for pictures that were drawn. */
+  id?: string;
 }
 
 /** A picture kept in the gallery. */
@@ -181,9 +183,9 @@ export class Pictures {
       .map((p) => p.text)
       .join(' ')
       .trim();
-    const pic = { data: Buffer.from(img.inlineData.data, 'base64'), mimeType: img.inlineData.mimeType ?? 'image/png', caption };
+    const pic: Picture = { data: Buffer.from(img.inlineData.data, 'base64'), mimeType: img.inlineData.mimeType ?? 'image/png', caption };
     this.save('last', pic);
-    this.addToGallery(pic, scene);
+    pic.id = this.addToGallery(pic, scene).id;
     return pic;
   }
 

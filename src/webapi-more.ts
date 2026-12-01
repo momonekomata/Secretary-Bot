@@ -415,7 +415,24 @@ export function moreRoutes(deps: MoreDeps): Route[] {
     {
       method: 'GET',
       path: '/chat/history',
-      run: ({ user }) => ({ json: { turns: store.history(user.chatKey).slice(-60) } }),
+      run: ({ user }) => {
+        // Each reply with its mood's current picture and the pictures drawn with it, so the chat looks as it did.
+        const moods = store.settings().moodPictures ?? {};
+        const gallery = new Set((pics?.gallery() ?? []).map((g) => g.id));
+        return {
+          json: {
+            turns: store
+              .history(user.chatKey)
+              .slice(-60)
+              .map((h) => ({
+                role: h.role,
+                text: h.text,
+                ...(h.mood && moods[h.mood] ? { mood: { name: h.mood, pictureId: moods[h.mood] } } : {}),
+                ...(h.pictures?.length ? { pictures: h.pictures.filter((id) => gallery.has(id)) } : {}),
+              })),
+          },
+        };
+      },
     },
     {
       method: 'POST',

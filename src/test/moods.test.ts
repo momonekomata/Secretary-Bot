@@ -52,7 +52,7 @@ describe('mood pictures in replies', () => {
     expect(echo.requests[0].system).toContain('You have a picture for each of these moods: happy, shy.');
     expect(r.text).toBe('Of course!');
     expect(r.pictures).toEqual([expect.objectContaining({ mimeType: 'image/png' })]);
-    expect(store.history(chat).at(-1)).toEqual({ role: 'assistant', text: 'Of course!' });
+    expect(store.history(chat).at(-1)).toEqual({ role: 'assistant', text: 'Of course!', mood: 'happy' });
   });
 
   it('sends the picture when the mood changes (by default), always, or never', async () => {
@@ -127,5 +127,32 @@ describe('setting mood pictures', () => {
     expect(runa.moods.mode).toBe('always');
     expect(runa.moods.list.find((m) => m.name === 'sulky')).toMatchObject({ pictureId: id });
     expect(runa.moods.list.find((m) => m.name === 'happy')).toMatchObject({ pictureId: null });
+  });
+});
+
+describe('the app chat after switching screens', () => {
+  it('keeps each reply\'s mood and drawn pictures with the conversation (the AI still gets just the text)', async () => {
+    const store = new Store(null);
+    const cfg = testConfig();
+    const echo = echoProvider('Here you go! [mood: happy]');
+    const agent = new Agent(cfg, store, { gemini: echo.provider }, null, () => NOW);
+    const pics = pictures(store);
+    agent.setPictures(pics);
+    const happy = pics.addUpload(photo, 'happy');
+    const drawn = pics.addUpload(photo, 'beach');
+    store.updateSettings({ moodPictures: { happy: happy.id } });
+    await agent.reply({ chatKey: chat, text: 'draw yourself' });
+    store.notePictures(chat, [drawn.id]);
+    expect(store.history(chat).at(-1)).toEqual({ role: 'assistant', text: 'Here you go!', mood: 'happy', pictures: [drawn.id] });
+
+    const routes = moreRoutes({ cfg: { timezone: 'Asia/Bangkok', defaultModel: 'x', defaultEffort: 'medium', schedule: {} as never, news: { defaultTopics: [] } as never, anthropicKey: '', geminiKey: '', botName: 'Runa' }, store, botName: () => 'Runa', agent: { spentToday: () => 0, limits: () => ({}) as never }, pictures: pics });
+    const history = routes.find((r) => r.path === '/chat/history')!;
+    const turns = async () => ((await history.run({ user: { userId: '1', chatKey: chat }, params: {}, body: {}, query: new URLSearchParams() })).json as { turns: unknown[] }).turns;
+    expect((await turns()).at(-1)).toEqual({ role: 'assistant', text: 'Here you go!', mood: { name: 'happy', pictureId: happy.id }, pictures: [drawn.id] });
+    pics.removeFromGallery(drawn.id); // a deleted picture is left out
+    expect((await turns()).at(-1)).toEqual({ role: 'assistant', text: 'Here you go!', mood: { name: 'happy', pictureId: happy.id }, pictures: [] });
+
+    await agent.reply({ chatKey: chat, text: 'thanks' });
+    expect(echo.requests.at(-1)!.history.at(-1)).toMatchObject({ role: 'assistant', text: 'Here you go!' });
   });
 });

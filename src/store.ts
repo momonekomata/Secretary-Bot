@@ -12,6 +12,9 @@ import type { FastingData, FastingPlan, FastMark } from './fasting';
 export interface Turn {
   role: 'user' | 'assistant';
   text: string;
+  /** For the app's chat only (the AI reads just the text): the reply's mood, and gallery pictures drawn with it. */
+  mood?: string;
+  pictures?: string[];
 }
 
 export interface Memory {
@@ -366,11 +369,20 @@ export class Store {
    * two at a time: between cuts the history only grows at the end, so the AI provider's prompt cache can reuse it on
    * the next message. The window always starts with a user turn.
    */
-  appendExchange(chatKey: string, user: string, assistant: string, limit: number) {
-    let turns = [...this.history(chatKey), { role: 'user' as const, text: user }, { role: 'assistant' as const, text: assistant }];
+  appendExchange(chatKey: string, user: string, assistant: string, limit: number, extra: { mood?: string } = {}) {
+    let turns: Turn[] = [...this.history(chatKey), { role: 'user' as const, text: user }, { role: 'assistant' as const, text: assistant, ...(extra.mood ? { mood: extra.mood } : {}) }];
     if (turns.length > limit) turns = turns.slice(turns.length - Math.max(2, Math.floor(limit * 0.6)));
     while (turns.length && turns[0].role !== 'user') turns.shift();
     this.data.history[chatKey] = turns;
+    this.save();
+  }
+
+  /** Notes gallery pictures drawn with the latest reply, so the app's chat can show them again later. */
+  notePictures(chatKey: string, ids: string[]) {
+    const turns = this.history(chatKey);
+    const last = turns.at(-1);
+    if (!ids.length || last?.role !== 'assistant') return;
+    this.data.history[chatKey] = [...turns.slice(0, -1), { ...last, pictures: [...(last.pictures ?? []), ...ids] }];
     this.save();
   }
 
