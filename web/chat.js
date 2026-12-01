@@ -1,6 +1,6 @@
 // A chat panel: messages and a box to answer, optionally with photos. Used for quizzes (Learn) and the Chat screen.
 // The conversation is the same one as in Telegram.
-import { api, esc, haptic, loadImages, toast } from './app.js';
+import { api, esc, hasAvatar, haptic, loadImages, toast } from './app.js';
 import { T } from './i18n.js';
 
 /** Turns the AI's text into safe HTML: escaped, with line breaks and **bold**. */
@@ -13,8 +13,9 @@ export function formatText(text) {
 function bubble(role, text, pictures = [], photos = [], mood = null) {
   const pics = [...pictures.map((p) => `data:${p.mimeType};base64,${p.data}`), ...photos].map((src) => `<img class="pic" alt="" src="${esc(src)}">`).join('');
   const body = `${pics}${text ? `<div class="bubble">${formatText(text)}</div>` : ''}`;
-  // A reply with a mood shows that mood's picture beside it.
-  if (mood?.pictureId) return `<div class="msg ${role} with-mood"><img class="mood-face" alt="${esc(mood.name)}" data-src="/pictures/${esc(mood.pictureId)}"><div>${body}</div></div>`;
+  // Her replies show her face beside them: the reply's mood picture when it has one, else her profile picture.
+  const face = role === 'bot' ? (mood?.pictureId ? `/pictures/${mood.pictureId}` : hasAvatar() ? '/avatar' : '') : '';
+  if (face) return `<div class="msg ${role} with-mood"><img class="mood-face" alt="${esc(mood?.name ?? '')}" data-src="${esc(face)}"><div>${body}</div></div>`;
   return `<div class="msg ${role}">${body}</div>`;
 }
 
@@ -51,9 +52,10 @@ export function chatPanel(el, { first = null, history = [], photos = false, plac
   let pending = [];
   const add = (role, text, pictures, shown, mood) => {
     msgs.insertAdjacentHTML('beforeend', bubble(role, text, pictures, shown, mood));
-    if (mood) void loadImages(msgs);
+    void loadImages(msgs);
     msgs.lastElementChild?.scrollIntoView({ block: 'end', behavior: 'smooth' });
   };
+  void loadImages(msgs);
   msgs.lastElementChild?.scrollIntoView({ block: 'end' });
   const drawAttached = () => {
     attached.hidden = !pending.length;
@@ -96,8 +98,10 @@ export function chatPanel(el, { first = null, history = [], photos = false, plac
     pending = [];
     drawAttached();
     add('me', text, [], sending.map((p) => p.url));
-    msgs.insertAdjacentHTML('beforeend', `<div class="msg bot typing"><div class="bubble">…</div></div>`);
+    msgs.insertAdjacentHTML('beforeend', bubble('bot', '…'));
     const typing = msgs.lastElementChild;
+    typing.classList.add('typing');
+    void loadImages(msgs);
     try {
       const r = sending.length
         ? await api('/chat/photo', { method: 'POST', body: { text, images: sending.map((p) => p.image) } })

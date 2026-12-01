@@ -784,7 +784,7 @@ chat and say "use this as your look". Uploads work without the Gemini key; drawi
 **Mood pictures.** Give each mood a picture (happy, smiling, excited, loving, shy, playful, surprised, thinking, serious,
 worried, sad, crying, pouting, sleepy, or a mood of your own): tap a mood, then pick a gallery picture or upload one.
 Or tell her in chat: "use this photo for your shy face". Once any mood has a picture, Runa picks the mood of each
-reply and shows its picture: in the app's chat beside every reply, and in Telegram/LINE as a photo with the reply when
+reply and shows its picture: in the app's chat beside the reply (replies without a mood picture show her profile picture), and in Telegram/LINE as a photo with the reply when
 her mood changes (or with every reply, or never: "In Telegram, send the mood picture" on the Runa screen).
 
 **Settings** (⚙︎): install the app; signed-in browsers (sign one out, or this device); the AI model and how hard it
