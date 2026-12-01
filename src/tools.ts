@@ -131,8 +131,9 @@ const HEALTH: ToolSpec[] = [
   {
     name: 'water_log',
     description:
-      'Log water the user drank ("I drank a bottle of water", "2 glasses", "500 ml"). Plain water and unsweetened drinks like plain tea count; ' +
-      'sweet drinks go to the food diary instead. Amounts can name the user\'s sizes (see water_status), e.g. "1 bottle".',
+      'Log water the user drank ("I drank a bottle of water", "2 glasses", "500 ml"): plain water and drinks without calories. ' +
+      'Drinks with calories (coffee with milk, juice, soda, sweet tea) go to food_log_add with water_ml, which logs their water too: don\'t log them here as well. ' +
+      'Amounts can name the user\'s sizes (see water_status), e.g. "1 bottle".',
     parameters: obj({ amount: str('How much: "250 ml", "1.5 l", "2 glasses", "1 bottle".'), drunk_at: str('When, ISO 8601 with offset, or "" for now.') }, ['amount']),
   },
   {
@@ -164,6 +165,10 @@ const HEALTH: ToolSpec[] = [
           carbs_g: num('Carbohydrates in grams.'),
           fat_g: num('Fat in grams.'),
           food_db_id: int("The item's # in the user's personal food database when it came from there (barcode or saved food), else 0."),
+          water_ml: num(
+            'For a drink, the water it gives in ml, logged to the water tracker too: about the cup size for coffee, tea, juice, milk, soda and ' +
+              'smoothies (iced drinks: the cup size, e.g. Starbucks venti 20 oz = 591 ml). 0 for food and for alcoholic drinks.',
+          ),
         }),
       },
     }),
@@ -831,8 +836,8 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         if (!items.length) return fail('No food items given.');
         const n = (v: unknown) => Math.max(0, Math.round(Number(v) || 0));
         for (const it of items) if (Number(it.food_db_id) > 0) ctx.store.noteFoodLogged(ctx.chatKey, Number(it.food_db_id));
-        const added = items.map((it) =>
-          ctx.store.addFood(ctx.chatKey, {
+        const added = items.map((it) => {
+          const f = ctx.store.addFood(ctx.chatKey, {
             ts: when.toISOString(),
             day: localDay(when, tz),
             meal,
@@ -842,13 +847,19 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
             protein: n(it.protein_g),
             carbs: n(it.carbs_g),
             fat: n(it.fat_g),
-          }),
-        );
+          });
+          // A drink's water goes to the water tracker too, tied to the entry (removing one removes both).
+          const ml = Math.min(MAX_ML, n(it.water_ml));
+          if (ml) ctx.store.addWater(ctx.chatKey, { ts: f.ts, day: f.day, ml, label: f.name.slice(0, 30), foodId: f.id });
+          return { ...f, ml };
+        });
         const day = localDay(when, tz);
         const nums = bodyNumbers(ctx.store.body(ctx.chatKey), Number(day.slice(0, 4)));
+        const water = added.some((f) => f.ml) ? `\nWater: ${waterSummary(ctx.store.water(ctx.chatKey, day), ctx.store.settings().waterGoalMl ?? DEFAULT_GOAL_ML)}` : '';
         return ok(
-          `Logged ${added.map((f) => `#${f.id} ${f.name} ${f.kcal} kcal`).join(', ')}.\n` +
-            formatFoodDay(ctx.store.food(ctx.chatKey, day), 'missing' in nums ? null : nums.target, day === localDay(now, tz) ? 'Today' : day),
+          `Logged ${added.map((f) => `#${f.id} ${f.name} ${f.kcal} kcal${f.ml ? ` (+${f.ml} ml water)` : ''}`).join(', ')}.\n` +
+            formatFoodDay(ctx.store.food(ctx.chatKey, day), 'missing' in nums ? null : nums.target, day === localDay(now, tz) ? 'Today' : day) +
+            water,
         );
       }
       case 'food_log_day': {
@@ -882,8 +893,9 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         return ok(`Plan saved.\n${fastingReport(summarize(ctx.store.fasting(ctx.chatKey), ctx.store.food(ctx.chatKey), now, tz), now, tz)}`);
       }
       case 'food_log_remove': {
+        const water = ctx.store.water(ctx.chatKey).filter((w) => w.foodId === Number(a.id)).reduce((n, w) => n + w.ml, 0);
         const f = ctx.store.removeFood(ctx.chatKey, Number(a.id));
-        return f ? ok(`Removed ${f.name} (${f.kcal} kcal).`) : fail(`No food entry #${a.id}.`);
+        return f ? ok(`Removed ${f.name} (${f.kcal} kcal${water ? `, and its ${water} ml of water` : ''}).`) : fail(`No food entry #${a.id}.`);
       }
       case 'body_profile_update': {
         const year = Number(localDay(now, tz).slice(0, 4));

@@ -599,10 +599,12 @@ export class Store {
     return f;
   }
 
+  /** Removes a food diary entry, and the water logged with it (a drink). */
   removeFood(chatKey: string, id: number): FoodEntry | null {
     const f = this.food(chatKey).find((x) => x.id === id) ?? null;
     if (f) {
       this.data.food[chatKey] = this.food(chatKey).filter((x) => x.id !== id);
+      if (this.water(chatKey).some((w) => w.foodId === id)) this.data.water[chatKey] = this.water(chatKey).filter((w) => w.foodId !== id);
       this.save();
     }
     return f;

@@ -12,8 +12,10 @@ export interface WaterEntry {
   /** Local day YYYY-MM-DD. */
   day: string;
   ml: number;
-  /** The preset used, e.g. "bottle". */
+  /** The preset used, e.g. "bottle", or the drink's name when it came with a food diary entry. */
   label?: string;
+  /** The food diary entry this water came with (a drink logged with its calories): removed together. */
+  foodId?: number;
 }
 
 export interface WaterPreset {
