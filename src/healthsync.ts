@@ -204,7 +204,11 @@ export function sleepNight(rows: Row[], day: string): SleepSummary | null {
  * "Health Connect" files hold every app's records, so the same steps come in twice, in one of two layouts seen so far:
  * - each record written twice, with the same time and count: every identical row is counted once;
  * - otherwise, the watch (via Samsung Health) on whole minutes and the phone at other seconds: when both kinds are
- *   there, only the whole-minute rows are counted.
+ *   there in earnest, only the whole-minute rows are counted.
+ * A phone writing alone puts about one row in sixty on a whole minute by chance, so the whole-minute rule only
+ * applies when those rows are a real share of the file (by rows and by steps), not a stray few.
+ * Samsung Health may also write the day so far as one running total at 00:00:00; next to other rows, that total and
+ * the other rows count the same steps, so the larger of the two is taken.
  * Checked against Samsung Health's own files: usually within a few percent.
  */
 export function countSteps(rows: Row[], healthConnect: boolean): number {
@@ -219,8 +223,21 @@ export function countSteps(rows: Row[], healthConnect: boolean): number {
   });
   // Many identical rows: the file has each record twice.
   if (rows.length - unique.length >= rows.length * 0.2) return steps(unique);
-  const wholeMinute = unique.filter((r) => /:00$/.test(String(r.Date ?? '').trim()));
-  return wholeMinute.length && wholeMinute.length < unique.length ? steps(wholeMinute) : steps(unique);
+  const time = (r: Row) => String(r.Date ?? '').trim();
+  const dayTotal = unique.filter((r) => /\s00:00:00$/.test(time(r)));
+  const rest = unique.filter((r) => !/\s00:00:00$/.test(time(r)));
+  if (dayTotal.length === 1 && rest.length) return Math.max(steps(dayTotal), countIntraday(rest, steps));
+  return countIntraday(unique, steps);
+}
+
+function countIntraday(rows: Row[], steps: (rs: Row[]) => number): number {
+  const isWhole = (r: Row) => /:00$/.test(String(r.Date ?? '').trim());
+  const whole = rows.filter(isWhole);
+  const other = rows.filter((r) => !isWhole(r));
+  if (!whole.length || !other.length) return steps(rows);
+  // A watch and a phone counting the same walks: many whole-minute rows, adding up to a similar number of steps.
+  const watchAndPhone = whole.length >= rows.length * 0.2 && steps(whole) >= steps(other) * 0.5;
+  return watchAndPhone ? steps(whole) : steps(rows);
 }
 
 export function energy(row: Row | undefined): Energy | null {

@@ -402,8 +402,11 @@ The bot measures your fasts from the food diary, so logging what you eat is all 
 
 The bot uses the Samsung Health file when there is one. From a Health Connect file:
 - When many rows appear twice (same time, same count), it counts each once.
-- Otherwise, if the file has both whole-minute rows (the watch) and rows at other seconds (the phone), it counts only
-  the watch's rows.
+- Otherwise, if the file has many whole-minute rows (the watch) as well as rows at other seconds (the phone), and
+  the two add up to similar totals, it counts only the watch's rows. A few whole-minute rows on their own are just the
+  phone's rows landing on :00 by chance, so a phone-only file is counted in full.
+- Samsung Health sometimes writes the day so far as one total at 00:00:00. Next to other rows, the bot takes the
+  larger of that total and the other rows, never both.
 
 That is usually within a few percent of Samsung Health's own count. Today's number is replaced by the exact one when
 the Samsung Health file arrives. The cleaner fix is in Health Sync: don't sync steps from Health Connect to Google
