@@ -442,7 +442,7 @@ export class Agent {
       ...(input.fileNames ?? []).map((n) => `[sent file ${n}]`),
     ].filter(Boolean);
     const remembered = [...attached, input.text].filter(Boolean).join(' ');
-    this.store.appendExchange(chatKey, remembered, reply, this.cfg.historyLimit);
+    this.store.appendExchange(chatKey, remembered, reply, this.cfg.historyLimit, { mood: tagged.mood ?? undefined });
     return reply + this.budgetFooter();
   }
 

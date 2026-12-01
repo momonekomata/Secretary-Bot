@@ -155,6 +155,7 @@ export class Secretary {
       // Pictures the AI drew during this reply go out with it.
       const drawn = this.agent.pictures?.take(m.chatKey) ?? [];
       const mood = this.agent.takeMood(m.chatKey);
+      this.store.notePictures(m.chatKey, drawn.flatMap((p) => (p.id ? [p.id] : [])));
       if (drawn.length) {
         const base = reply ?? { text: '' };
         reply = { ...base, pictures: [...(base.pictures ?? []), ...drawn], buttons: base.buttons ?? [[{ label: t('⭐ Use as my look', '⭐ ใช้เป็นลุคของฉัน'), command: '/draw look' }]] };

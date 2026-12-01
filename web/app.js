@@ -187,8 +187,9 @@ document.addEventListener('click', (e) => {
 });
 window.addEventListener('popstate', () => void render());
 document.getElementById('refresh').addEventListener('click', () => void render());
+// Coming back to the app refreshes the screen's numbers, but never the chat (it would lose what you were typing).
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && me) void render();
+  if (document.visibilityState === 'visible' && me && routeName() !== 'chat') void render();
 });
 
 function showSignIn() {
