@@ -91,3 +91,31 @@ describe('logging water', () => {
     expect(((await call('GET', '/today')).json as { water: unknown }).water).toEqual({ ml: 600, goal: 2500, presets: [{ label: 'tumbler', ml: 500 }] });
   });
 });
+
+describe('drinks logged with their calories', () => {
+  it('also log their water, tied to the food entry (removing the drink removes both)', async () => {
+    const store = new Store(null);
+    const tool = (name: string, input: unknown) => runTool(name, input, { chatKey: chat, store, cfg: testConfig(), google: null, now: () => NOW });
+    const r = await tool('food_log_add', {
+      meal: 'snack',
+      eaten_at: '',
+      items: [
+        { name: 'Iced yuzu americano, venti', portion: '20 oz', kcal: 150, protein_g: 0, carbs_g: 38, fat_g: 0, food_db_id: 0, water_ml: 591 },
+        { name: 'Butter croissant', portion: '1 piece', kcal: 270, protein_g: 5, carbs_g: 30, fat_g: 14, food_db_id: 0, water_ml: 0 },
+      ],
+    });
+    expect(r.content).toMatch(/Iced yuzu americano, venti 150 kcal \(\+591 ml water\), #\d+ Butter croissant 270 kcal\./);
+    expect(r.content).toContain('Water: 💧 591 ml of 2 L today');
+    const [drink] = store.water(chat, '2026-11-07');
+    const food = store.food(chat, '2026-11-07');
+    expect(drink).toMatchObject({ ml: 591, label: 'Iced yuzu americano, venti', foodId: food[0].id });
+    expect(store.water(chat)).toHaveLength(1); // the croissant has no water
+    await tool('food_log_remove', { id: food[1].id });
+    expect(store.water(chat)).toHaveLength(1);
+    expect((await tool('food_log_remove', { id: food[0].id })).content).toBe('Removed Iced yuzu americano, venti (150 kcal, and its 591 ml of water).');
+    expect(store.water(chat)).toEqual([]);
+    // A huge guess is capped like any drink.
+    await tool('food_log_add', { meal: 'snack', eaten_at: '', items: [{ name: 'Bubble tea', kcal: 300, water_ml: 9000 }] });
+    expect(store.water(chat)[0].ml).toBe(3000);
+  });
+});
