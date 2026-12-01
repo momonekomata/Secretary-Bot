@@ -39,7 +39,7 @@ function waterSection(w, isToday) {
   const sizes = w.presets
     .map((p, i) => `<div class="row preset" data-i="${i}"><input name="icon" value="${esc(p.icon ?? '')}" maxlength="4" aria-label="${esc(T('icon'))}" style="width:52px;flex:none"><input name="label" value="${esc(p.label)}" maxlength="30" aria-label="${esc(T('sizeName'))}" style="flex:2"><input name="ml" type="number" min="1" max="3000" value="${p.ml}" aria-label="ml" style="flex:1;min-width:80px"><button class="icon-del" type="button" data-rmpreset="${i}" aria-label="${esc(T('delete'))}">✕</button></div>`)
     .join('');
-  return `${isToday ? waterCard(w) : `<section class="card"><h2>💧 ${esc(T('water'))}</h2><div class="value">${esc(fmtMl(w.ml))} <small>${esc(T('ofGoal', { n: fmtMl(w.goal) }))}</small></div>${meter(Math.min(w.ml, w.goal), w.goal, T('water'))}</section>`}
+  return `${isToday ? waterCard(w) : `<section class="card"><h2>💧 ${esc(T('water'))}</h2><div class="value">${esc(fmtMl(w.ml))} <small>${esc(T('ofGoal', { n: fmtMl(w.goal) }))}</small></div>${meter(Math.min(w.ml, w.goal), w.goal, T('water'), { goal: true })}</section>`}
     <section class="card"><h2>💧 ${esc(T('waterDay'))}</h2>${drinks ? `<ul class="list">${drinks}</ul>` : `<p class="empty">${esc(T('noDrinks'))}</p>`}
       <p class="small muted" style="margin:12px 0 4px">${esc(T('water14'))}</p><div id="water-chart"></div>
       <details id="water-sizes" style="margin-top:10px"><summary class="small"><strong>${esc(T('waterSizes'))}</strong></summary>
@@ -95,11 +95,17 @@ function fastingCard(fs) {
   if (!fs.active) return '';
   const now =
     fs.state === 'fasting'
-      ? `<div class="value">${esc(T('fastingFor', { h: num(fs.hours, { maximumFractionDigits: 1 }) }))}</div>${meter(Math.min(fs.hours, fs.goal), fs.goal, T('fasting'))}`
+      ? `<div class="value">${esc(T('fastingFor', { h: num(fs.hours, { maximumFractionDigits: 1 }) }))}</div>${meter(Math.min(fs.hours, fs.goal), fs.goal, T('fasting'), { goal: true })}`
       : fs.state === 'eating'
         ? `<div class="value" style="font-size:19px">${esc(T('eatingSince', { t: fmtTime(fs.since) }))}</div>`
         : `<p class="empty">${esc(T('fastingUnknown'))}</p>`;
-  return `<section class="card"><h2>⏳ ${esc(T('fasting'))} · ${esc(T('goal', { h: fs.goal }))}</h2>${now}
+  // The stages of a fast: reached ✓, the current one highlighted, the rest with when they start.
+  const stages = fs.state === 'fasting'
+    ? `<ol class="stages">${fs.stages
+        .map((st) => `<li class="${st.current ? 'current' : st.reached ? 'reached' : ''}"><span class="st-icon" aria-hidden="true">${esc(st.icon)}</span><span class="grow"><strong>${esc(st.title)}</strong> <span class="muted small">${esc(T('fromHours', { h: st.hours }))}</span>${st.current ? `<br><span class="small">${esc(st.detail)}</span>` : ''}</span>${st.current ? `<span class="badge">${esc(T('now'))}</span>` : st.reached ? '<span class="done-mark">✓</span>' : ''}</li>`)
+        .join('')}</ol><p class="muted small" style="margin:6px 0 0">${esc(fs.stagesNote)}</p>`
+    : '';
+  return `<section class="card"><h2>⏳ ${esc(T('fasting'))} · ${esc(T('goal', { h: fs.goal }))}</h2>${now}${stages}
     ${fs.streak ? `<p class="small" style="margin:6px 0 0">${esc(T('streak', { n: fs.streak }))}</p>` : ''}
     ${fs.recent.length ? `<p class="small muted" style="margin:12px 0 0">${esc(T('recentFasts'))}</p><div id="fasts"></div>` : ''}</section>`;
 }

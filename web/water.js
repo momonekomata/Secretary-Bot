@@ -17,7 +17,7 @@ export function waterCard(w, { link = false } = {}) {
     .join('');
   return `<section class="card water"><h2>💧 ${esc(T('water'))}${link ? '<a class="more" href="/app/health#water" data-link>›</a>' : ''}</h2>
     <div class="value"><span class="water-ml">${esc(fmtMl(w.ml))}</span> <small>${esc(T('ofGoal', { n: fmtMl(w.goal) }))}</small></div>
-    <div class="water-meter">${meter(Math.min(w.ml, w.goal), w.goal, T('water'))}</div><div class="water-status">${status(w)}</div>
+    <div class="water-meter">${meter(Math.min(w.ml, w.goal), w.goal, T('water'), { goal: true })}</div><div class="water-status">${status(w)}</div>
     <div class="water-buttons">${buttons}</div>
     <form class="inline water-custom"><input name="ml" type="number" inputmode="numeric" min="1" max="3000" step="10" placeholder="${esc(T('customMl'))}" aria-label="${esc(T('customMl'))}"><button class="btn ghost" type="submit">＋ ml</button></form></section>`;
 }
@@ -30,7 +30,7 @@ export function bindWater(root, onChange) {
     try {
       const w = await api('/water', { method: 'POST', body: { ml, label } });
       card.querySelector('.water-ml').textContent = fmtMl(w.ml);
-      card.querySelector('.water-meter').innerHTML = meter(Math.min(w.ml, w.goal), w.goal, T('water'));
+      card.querySelector('.water-meter').innerHTML = meter(Math.min(w.ml, w.goal), w.goal, T('water'), { goal: true });
       card.querySelector('.water-status').innerHTML = status(w);
       haptic('success');
       toast(`💧 +${fmtMl(ml)}`);

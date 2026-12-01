@@ -1,10 +1,10 @@
 import type { Config } from './config';
-import { summarize as fastingSummary } from './fasting';
+import { fastStage, stagesView, STAGES_NOTE, summarize as fastingSummary } from './fasting';
 import type { Google } from './google';
 import type { HealthDb } from './healthdb';
 import { cleanPresets, DEFAULT_GOAL_ML, DEFAULT_PRESETS, MAX_ML } from './water';
 import { bodyNumbers, totals as foodTotals } from './health';
-import { lang } from './i18n';
+import { lang, t } from './i18n';
 import { dueLessons, quizPrompt } from './lessons';
 import { CATEGORY_KEYS, flowOf, labelOf, periodOf, totals as moneyTotals } from './money';
 import type { Pictures } from './pictures';
@@ -72,6 +72,15 @@ function cached<T>(ms: number, fn: () => Promise<T>): () => Promise<T | null> {
     }
     return value.v;
   };
+}
+
+/** The current stage of a fast and the next one, in the current language. */
+function stageNow(hours: number) {
+  const { stage, next, toNext } = fastStage(hours);
+  const v = stagesView(hours);
+  const cur = v.find((x) => x.current)!;
+  const nx = next ? v.find((x) => x.hours === next.hours)! : null;
+  return { icon: stage.icon, title: cur.title, detail: cur.detail, next: nx ? { icon: nx.icon, title: nx.title, inHours: Math.round((toNext ?? 0) * 10) / 10 } : null };
 }
 
 /** Within `ms`, or null (a slow outside service never holds up the page). */
@@ -166,6 +175,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
             goal: fs.goal,
             streak: fs.streak,
             window: fs.plan?.windowStart ?? null,
+            stage: fs.state.kind === 'fasting' ? stageNow(fs.state.hours) : null,
           }
         : null,
       water: waterView(chatKey, day),
@@ -476,6 +486,8 @@ export function apiRoutes(deps: ApiDeps): Route[] {
                 goal: fs.goal,
                 streak: fs.streak,
                 window: fs.plan?.windowStart ?? null,
+                stages: stagesView(fs.state.kind === 'fasting' ? fs.state.hours : null),
+                stagesNote: t(...STAGES_NOTE),
                 recent: fs.recent.map((f) => ({ start: new Date(f.start).toISOString(), end: new Date(f.end).toISOString(), hours: Math.round(f.hours * 10) / 10 })),
               },
               watch: watch.map(([d, r]) => ({

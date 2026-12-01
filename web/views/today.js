@@ -48,8 +48,9 @@ function fastingCard(fs) {
   if (fs.state === 'fasting') {
     const reached = fs.hours >= fs.goal;
     body = `<div class="value">${esc(T('fastingFor', { h: num(fs.hours, { maximumFractionDigits: 1 }) }))}</div>
-      ${meter(Math.min(fs.hours, fs.goal), fs.goal, T('fasting'))}
-      ${reached ? `<span class="status" style="color:var(--good-text)">✓ ${esc(T('reached'))}</span>` : `<span class="muted small">${esc(T('goal', { h: fs.goal }))}</span>`}`;
+      ${meter(Math.min(fs.hours, fs.goal), fs.goal, T('fasting'), { goal: true })}
+      ${reached ? `<span class="status" style="color:var(--good-text)">✓ ${esc(T('reached'))}</span>` : `<span class="muted small">${esc(T('goal', { h: fs.goal }))}</span>`}
+      ${fs.stage ? `<p class="stage-now"><strong>${esc(fs.stage.icon)} ${esc(fs.stage.title)}</strong>${fs.stage.next ? `<br><span class="muted small">${esc(T('nextStage', { s: `${fs.stage.next.icon} ${fs.stage.next.title}`, h: num(fs.stage.next.inHours, { maximumFractionDigits: 1 }) }))}</span>` : ''}</p>` : ''}`;
   } else if (fs.state === 'eating') {
     body = `<div class="value" style="font-size:19px">${esc(T('eatingSince', { t: fmtTime(fs.since) }))}</div>`;
   } else body = `<p class="empty">${esc(T('fastingUnknown'))}</p>`;
