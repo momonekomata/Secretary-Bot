@@ -166,3 +166,16 @@ describe('/app and its buttons', () => {
     expect(match('/reminders/:id/done', '/reminders/12')).toBeNull();
   });
 });
+
+describe('app updates', () => {
+  it('serves every app file with no-cache and an ETag, answering 304 when unchanged', async () => {
+    const { get } = await serve();
+    for (const path of ['/app/', '/app/app.js', '/app/views/today.js', '/app/app.css']) {
+      const r = await get(path);
+      expect(r.headers.get('cache-control')).toBe('no-cache');
+      const etag = r.headers.get('etag')!;
+      expect(etag).toMatch(/^"[\w-]+"$/);
+      expect((await get(path, { 'if-none-match': etag })).status).toBe(304);
+    }
+  });
+});
