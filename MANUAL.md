@@ -378,7 +378,8 @@ The bot measures your fasts from the food diary, so logging what you eat is all 
 - Drinks with calories (coffee, tea with milk, juice, soda, smoothies), told or sent as a photo, go to the food diary **and**
   to water, at about the cup size (an iced Starbucks venti, 20 oz, is 591 ml). The drink shows under its own name in the
   day's drinks. Deleting it from the food diary deletes its water too; deleting just the water keeps the calories.
-  Alcoholic drinks only count as calories.
+  Alcohol makes you pass extra water (roughly 10 ml per gram of alcohol), so an alcoholic drink counts what's left: a 5%
+  beer (330 ml) adds about 183 ml, a glass of wine or a shot of spirits adds nothing.
 - `/water` shows today against your goal with a button for each of your sizes; `/water 330 ml`, `/water 2 glasses`,
   `/water undo` (removes the last one) and `/water goal 2500` work too.
 - Your sizes start as glass 250 ml, bottle 600 ml, mug 350 ml and big bottle 1.5 L. Change them (name, amount, an emoji)

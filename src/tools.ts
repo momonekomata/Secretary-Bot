@@ -17,7 +17,7 @@ import { findLessons, lessonDetail, recordQuiz, saveLesson, today as lessonDay }
 import { cleanMood } from './moods';
 import { ASPECTS, type Aspect, type Pictures } from './pictures';
 import { CHARACTER_SECTIONS, editCharacter, findSection, type CharacterEdit } from './character';
-import { DEFAULT_GOAL_ML, DEFAULT_PRESETS, MAX_ML, parseAmount, waterSummary } from './water';
+import { drinkWater, DEFAULT_GOAL_ML, DEFAULT_PRESETS, MAX_ML, parseAmount, waterSummary } from './water';
 import { checkDays, DEFAULT_NAG_MINUTES, DEFAULT_STOP_AT, endedLine, markDone, reminderLine } from './reminders';
 import { airQuality, forecast, formatWeather, geocode } from './weather';
 import { fetchWaniKani } from './wanikani';
@@ -167,8 +167,9 @@ const HEALTH: ToolSpec[] = [
           food_db_id: int("The item's # in the user's personal food database when it came from there (barcode or saved food), else 0."),
           water_ml: num(
             'For a drink, the water it gives in ml, logged to the water tracker too: about the cup size for coffee, tea, juice, milk, soda and ' +
-              'smoothies (iced drinks: the cup size, e.g. Starbucks venti 20 oz = 591 ml). 0 for food and for alcoholic drinks.',
+              'smoothies, beer and other alcoholic drinks (iced drinks: the cup size, e.g. Starbucks venti 20 oz = 591 ml). 0 for food.',
           ),
+          alcohol_pct: num('For an alcoholic drink, its alcohol % (ABV, e.g. 5 for beer, 12 for wine, 40 for whisky), else 0. The water is then reduced for the alcohol.'),
         }),
       },
     }),
@@ -849,7 +850,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
             fat: n(it.fat_g),
           });
           // A drink's water goes to the water tracker too, tied to the entry (removing one removes both).
-          const ml = Math.min(MAX_ML, n(it.water_ml));
+          const ml = Math.min(MAX_ML, drinkWater(Number(it.water_ml) || 0, Number(it.alcohol_pct) || 0));
           if (ml) ctx.store.addWater(ctx.chatKey, { ts: f.ts, day: f.day, ml, label: f.name.slice(0, 30), foodId: f.id });
           return { ...f, ml };
         });

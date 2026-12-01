@@ -4,7 +4,7 @@ import { Briefings } from '../briefings';
 import { runCommand } from '../commands';
 import { Store } from '../store';
 import { runTool } from '../tools';
-import { cleanPresets, DEFAULT_PRESETS, parseAmount, waterSummary } from '../water';
+import { cleanPresets, DEFAULT_PRESETS, drinkWater, parseAmount, waterSummary } from '../water';
 import { match, type Route } from '../webapp';
 import { apiRoutes } from '../webapi';
 import { echoProvider, NOW, testConfig } from './helpers';
@@ -114,6 +114,12 @@ describe('drinks logged with their calories', () => {
     expect(store.water(chat)).toHaveLength(1);
     expect((await tool('food_log_remove', { id: food[0].id })).content).toBe('Removed Iced yuzu americano, venti (150 kcal, and its 591 ml of water).');
     expect(store.water(chat)).toEqual([]);
+    // Alcohol: what's left after the extra urine it causes, never below 0.
+    await tool('food_log_add', { meal: 'dinner', eaten_at: '', items: [{ name: 'Beer', kcal: 140, water_ml: 330, alcohol_pct: 5 }, { name: 'Red wine', kcal: 125, water_ml: 150, alcohol_pct: 12 }] });
+    expect(store.water(chat).map((w) => [w.label, w.ml])).toEqual([['Beer', 183]]);
+    expect(drinkWater(45, 40)).toBe(0);
+    expect(drinkWater(500, 0)).toBe(500);
+    await tool('water_remove', { id: store.water(chat)[0].id });
     // A huge guess is capped like any drink.
     await tool('food_log_add', { meal: 'snack', eaten_at: '', items: [{ name: 'Bubble tea', kcal: 300, water_ml: 9000 }] });
     expect(store.water(chat)[0].ml).toBe(3000);
