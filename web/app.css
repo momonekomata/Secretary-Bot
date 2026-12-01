@@ -1109,3 +1109,20 @@ pre.status {
   gap: 8px;
   margin: 8px 0;
 }
+
+.crop-stage {
+  display: flex;
+  justify-content: center;
+}
+.crop-stage canvas {
+  touch-action: none;
+  border-radius: 12px;
+  background: var(--page);
+  cursor: grab;
+}
+.crop-stage canvas:active {
+  cursor: grabbing;
+}
+.crop input[type='range'] {
+  width: 100%;
+}

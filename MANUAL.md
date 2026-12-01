@@ -777,7 +777,8 @@ personality (a ready-made one or your own description), her name, spoken replies
 differ) with the speaking style, your standing preferences, and what she remembers about you (✕ to forget something).
 
 **Photos of Runa.** On the Runa screen, **📷 Upload as her look** uses a photo from your phone as her profile picture
-(and as the reference for pictures she draws); **＋ Add photos** puts more in her gallery. You can also send a photo in
+(and as the reference for pictures she draws). You crop it first: drag to move it, pinch (or scroll, or the slider) to
+zoom; the circle shows what her round picture will show. ⭐ on a gallery picture crops it the same way; **＋ Add photos** puts more in her gallery. You can also send a photo in
 chat and say "use this as your look". Uploads work without the Gemini key; drawing needs it.
 
 **Mood pictures.** Give each mood a picture (happy, smiling, excited, loving, shy, playful, surprised, thinking, serious,
