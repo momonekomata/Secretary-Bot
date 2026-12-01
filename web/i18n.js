@@ -254,6 +254,20 @@ const STRINGS = {
   hermesRunning: ['Hermes tasks running', 'งานของ Hermes ที่กำลังทำ'],
   exportHint: ['A .zip of CSV files: food, weight, health, money, memories and settings.', 'ไฟล์ .zip ของ CSV: อาหาร น้ำหนัก สุขภาพ การเงิน ความจำ และการตั้งค่า'],
   export: ['Download my data', 'ดาวน์โหลดข้อมูลของฉัน'],
+  // Water
+  water: ['Water', 'น้ำ'],
+  ofGoal: ['of {n}', 'จาก {n}'],
+  waterLeft: ['{n} to go', 'อีก {n}'],
+  waterDone: ['Goal reached', 'ถึงเป้าแล้ว'],
+  customMl: ['Other amount (ml)', 'ปริมาณอื่น (ml)'],
+  waterDay: ['Drinks this day', 'การดื่มวันนี้'],
+  noDrinks: ['No drinks logged this day.', 'วันนี้ยังไม่มีบันทึกการดื่ม'],
+  water14: ['Last 14 days, against the goal', '14 วันที่ผ่านมา เทียบกับเป้า'],
+  waterSizes: ['Goal and quick-add sizes', 'เป้าหมายและขนาดปุ่มลัด'],
+  dailyGoal: ['Daily goal (ml)', 'เป้าต่อวัน (ml)'],
+  addSize: ['Add a size', 'เพิ่มขนาด'],
+  sizeName: ['Name, e.g. bottle', 'ชื่อ เช่น ขวด'],
+  icon: ['Icon', 'ไอคอน'],
 };
 
 let current = 'en';

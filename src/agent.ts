@@ -6,6 +6,7 @@ import { characterPrompt, isBirthday, type Character } from './character';
 import type { Pictures } from './pictures';
 import type { Hermes } from './hermes';
 import { lessonsNote } from './lessons';
+import { DEFAULT_GOAL_ML } from './water';
 import { fastingNote, summarize } from './fasting';
 import { HealthData, HealthDb } from './healthdb';
 import { t } from './i18n';
@@ -347,6 +348,7 @@ export class Agent {
         ? "Today is your birthday (from your character sheet)! You may mention it once, in character, if it fits; don't make every reply about it."
         : '',
       this.foodNote(chatKey),
+      this.waterNote(chatKey),
       fastingNote(summarize(this.store.fasting(chatKey), this.store.food(chatKey), this.now(), this.cfg.timezone), this.now(), this.cfg.timezone),
       lessonsNote(this.store.lessons(chatKey), localDay(this.now(), this.cfg.timezone)),
       mems.length ? `What you remember about the user:\n${mems.map((m) => `#${m.id} ${m.text}`).join('\n')}` : 'You have no saved memories about this user yet.',
@@ -358,6 +360,13 @@ export class Agent {
   private roleplayNote(): string {
     const rp = this.store.settings().roleplay;
     return rp ? `Roleplay in progress (stay in the scene; the user ends it with /roleplay end): ${rp.scenario}` : '';
+  }
+
+  private waterNote(chatKey: string): string {
+    const drunk = this.store.water(chatKey, localDay(this.now(), this.cfg.timezone));
+    if (!drunk.length) return '';
+    const ml = drunk.reduce((n, w) => n + w.ml, 0);
+    return `Water today: ${ml} ml of the ${this.store.settings().waterGoalMl ?? DEFAULT_GOAL_ML} ml goal.`;
   }
 
   private foodNote(chatKey: string): string {

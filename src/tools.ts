@@ -12,10 +12,11 @@ import { fetchThaiFcd, saveThaiFcd, thaiFcdRef } from './thaifcd';
 import { budgetAlerts, CATEGORY_KEYS, findCategory, logTxn, report, scanEmail, scanSummary, txnLine } from './money';
 import { fetchNews, formatNews } from './news';
 import type { City, Store } from './store';
-import { formatTime, localDay, parseHHMM, REPEATS, type Repeat } from './time';
+import { formatTime, localClock, localDay, parseHHMM, REPEATS, type Repeat } from './time';
 import { findLessons, lessonDetail, recordQuiz, saveLesson, today as lessonDay } from './lessons';
 import { ASPECTS, type Aspect, type Pictures } from './pictures';
 import { CHARACTER_SECTIONS, editCharacter, findSection, type CharacterEdit } from './character';
+import { DEFAULT_GOAL_ML, DEFAULT_PRESETS, MAX_ML, parseAmount, waterSummary } from './water';
 import { checkDays, DEFAULT_NAG_MINUTES, DEFAULT_STOP_AT, endedLine, markDone, reminderLine } from './reminders';
 import { airQuality, forecast, formatWeather, geocode } from './weather';
 import { fetchWaniKani } from './wanikani';
@@ -126,6 +127,23 @@ const num = (description: string) => ({ type: 'number', description });
 const oneOf = (values: readonly string[], description: string) => ({ type: 'string', enum: [...values], description });
 
 const HEALTH: ToolSpec[] = [
+  {
+    name: 'water_log',
+    description:
+      'Log water the user drank ("I drank a bottle of water", "2 glasses", "500 ml"). Plain water and unsweetened drinks like plain tea count; ' +
+      'sweet drinks go to the food diary instead. Amounts can name the user\'s sizes (see water_status), e.g. "1 bottle".',
+    parameters: obj({ amount: str('How much: "250 ml", "1.5 l", "2 glasses", "1 bottle".'), drunk_at: str('When, ISO 8601 with offset, or "" for now.') }, ['amount']),
+  },
+  {
+    name: 'water_status',
+    description: "Today's water so far against the goal, the drinks logged (with ids), and the user's quick-add sizes.",
+    parameters: obj({}),
+  },
+  {
+    name: 'water_remove',
+    description: 'Remove a logged drink by id (from water_status), e.g. when logged by mistake.',
+    parameters: obj({ id: int('Drink id') }),
+  },
   {
     name: 'food_log_add',
     description:
@@ -776,6 +794,25 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
           .slice(0, 15);
         return ok(hits.length ? hits.map(foodLine).join('\n') : `Nothing in the personal food database${q ? ` for "${s('query')}"` : ''} yet.`);
       }
+      case 'water_log': {
+        const presets = ctx.store.settings().waterPresets ?? DEFAULT_PRESETS;
+        const amt = parseAmount(s('amount'), presets);
+        if (!amt) return fail(`"${s('amount')}" isn't an amount. Use ml or litres, or one of: ${presets.map((p) => `${p.label} (${p.ml} ml)`).join(', ')}.`);
+        if (amt.ml > MAX_ML) return fail(`${amt.ml} ml at once is more than ${MAX_ML} ml: check the amount.`);
+        const when = s('drunk_at') ? new Date(s('drunk_at')) : now;
+        const at = Number.isNaN(when.getTime()) || when > now ? now : when;
+        ctx.store.addWater(ctx.chatKey, { ts: at.toISOString(), day: localDay(at, tz), ml: amt.ml, ...(amt.label ? { label: amt.label } : {}) });
+        return ok(`Logged ${amt.ml} ml. ${waterSummary(ctx.store.water(ctx.chatKey, localDay(at, tz)), ctx.store.settings().waterGoalMl ?? DEFAULT_GOAL_ML)}`);
+      }
+      case 'water_status': {
+        const today = ctx.store.water(ctx.chatKey, localDay(now, tz));
+        const presets = ctx.store.settings().waterPresets ?? DEFAULT_PRESETS;
+        return ok(
+          `${waterSummary(today, ctx.store.settings().waterGoalMl ?? DEFAULT_GOAL_ML)}\nDrinks: ${today.map((w) => { const c = localClock(new Date(w.ts), tz); return `#${w.id} ${String(c.hour).padStart(2, '0')}:${String(c.minute).padStart(2, '0')} ${w.ml} ml`; }).join('; ') || 'none'}\nSizes: ${presets.map((p) => `${p.label} = ${p.ml} ml`).join(', ')}`,
+        );
+      }
+      case 'water_remove':
+        return ctx.store.removeWater(ctx.chatKey, Number(a.id)) ? ok(`Removed drink #${a.id}.`) : fail(`No drink #${a.id}.`);
       case 'food_log_add': {
         const meal = ((MEALS as readonly string[]).includes(s('meal')) ? s('meal') : 'snack') as (typeof MEALS)[number];
         const when = s('eaten_at') && !Number.isNaN(Date.parse(s('eaten_at'))) ? new Date(s('eaten_at')) : now;
