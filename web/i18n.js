@@ -268,6 +268,9 @@ const STRINGS = {
   addSize: ['Add a size', 'เพิ่มขนาด'],
   sizeName: ['Name, e.g. bottle', 'ชื่อ เช่น ขวด'],
   icon: ['Icon', 'ไอคอน'],
+  nextStage: ['Next: {s} in {h} h', 'ถัดไป: {s} ในอีก {h} ชม.'],
+  fromHours: ['from {h} h', 'ตั้งแต่ {h} ชม.'],
+  now: ['now', 'ตอนนี้'],
 };
 
 let current = 'en';

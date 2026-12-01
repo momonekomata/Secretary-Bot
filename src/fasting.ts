@@ -192,6 +192,7 @@ export function formatFasting(s: FastingSummary, now: Date, tz: string): string 
         ? t(`🎯 ${duration(left)} to go for ${s.goal}h (at ${reach})`, `🎯 อีก ${duration(left)} จะครบ ${s.goal} ชม. (ตอน ${reach})`)
         : t(`🎉 ${s.goal}h goal reached at ${reach}`, `🎉 ครบเป้า ${s.goal} ชม. แล้วตอน ${reach}`),
     );
+    lines.push(...stageLines(st.hours), pick(STAGES_NOTE));
     if (inWindow(s.plan, now, tz)) lines.push(t('🍽️ Your eating window is open.', '🍽️ ตอนนี้อยู่ในช่วงกินแล้ว'));
   } else if (st.kind === 'eating') {
     lines.push(
@@ -234,7 +235,7 @@ export function fastingNote(s: FastingSummary, now: Date, tz: string): string {
   const w = eatingWindow(s.plan);
   parts.push(s.plan ? `plan ${planLabel(s.plan)}${w ? `, eating window ${hhmm(w.start)}-${hhmm(w.end)}` : ''}` : 'no plan set');
   const st = s.state;
-  if (st.kind === 'fasting') parts.push(`fasting ${duration(st.hours)} since last bite at ${clockOf(st.since, tz)} (goal ${s.goal}h${st.hours >= s.goal ? ', reached' : ''})`);
+  if (st.kind === 'fasting') parts.push(`fasting ${duration(st.hours)} since last bite at ${clockOf(st.since, tz)} (goal ${s.goal}h${st.hours >= s.goal ? ', reached' : ''}; typical stage now: ${fastStage(st.hours).stage.title[0]})`);
   else if (st.kind === 'eating') parts.push(`eating, fast broken at ${clockOf(st.since, tz)}`);
   else parts.push('current fast unknown (no recent meals logged)');
   if (s.plan) parts.push(`streak ${s.streak} day(s)`);
@@ -332,3 +333,56 @@ export function parseWhen(arg: string, now: Date, tz: string): Date | null {
   const iso = Date.parse(arg.trim());
   return Number.isFinite(iso) && iso <= now.getTime() + 60_000 ? new Date(Math.min(iso, now.getTime())) : null;
 }
+
+// --- stages of a fast ---
+
+export interface FastStage {
+  /** Hours since the last bite when this stage typically begins. */
+  hours: number;
+  icon: string;
+  title: [string, string];
+  detail: [string, string];
+}
+
+/**
+ * What typically happens in the body as a fast goes on. Timings are common approximations (they vary with the person,
+ * the last meal and activity), shown for motivation, not as medical facts.
+ */
+export const FAST_STAGES: FastStage[] = [
+  { hours: 0, icon: '🍽️', title: ['Digesting', 'กำลังย่อยอาหาร'], detail: ['Blood sugar rises after your meal and insulin moves it into your cells.', 'น้ำตาลในเลือดสูงขึ้นหลังมื้ออาหาร อินซูลินพาน้ำตาลเข้าสู่เซลล์'] },
+  { hours: 4, icon: '📉', title: ['Insulin level decreases', 'อินซูลินลดลง'], detail: ['Blood sugar settles and insulin falls, so your body stops storing and starts using its reserves.', 'น้ำตาลในเลือดคงที่และอินซูลินลดลง ร่างกายเลิกเก็บสะสมและเริ่มใช้พลังงานสำรอง'] },
+  { hours: 8, icon: '🔋', title: ['Glycogen breakdown', 'สลายไกลโคเจน'], detail: ['Your liver breaks down stored glycogen to keep blood sugar steady.', 'ตับสลายไกลโคเจนที่สะสมไว้ เพื่อรักษาระดับน้ำตาลในเลือด'] },
+  { hours: 12, icon: '🔥', title: ['Fat burning', 'เริ่มเผาผลาญไขมัน'], detail: ['Glycogen runs low and your body turns more and more to fat for energy.', 'ไกลโคเจนเริ่มหมด ร่างกายหันมาใช้ไขมันเป็นพลังงานมากขึ้นเรื่อยๆ'] },
+  { hours: 16, icon: '⚡', title: ['Ketosis begins!', 'เข้าสู่คีโตซิส!'], detail: ['Your liver turns fat into ketones, an extra fuel for your brain and muscles.', 'ตับเปลี่ยนไขมันเป็นคีโตน พลังงานสำรองสำหรับสมองและกล้ามเนื้อ'] },
+  { hours: 18, icon: '♻️', title: ['Autophagy and cellular cleanup', 'ออโตฟาจีและการซ่อมแซมเซลล์'], detail: ['Cells start recycling old and damaged parts; this cleanup builds as the fast goes on.', 'เซลล์เริ่มรีไซเคิลส่วนที่เก่าและเสียหาย และจะเพิ่มขึ้นเมื่ออดนานขึ้น'] },
+  { hours: 24, icon: '🧬', title: ['Deeper ketosis and autophagy', 'คีโตซิสและออโตฟาจีเข้มข้นขึ้น'], detail: ['Ketones keep rising and growth hormone goes up, which helps protect muscle.', 'คีโตนเพิ่มขึ้นต่อเนื่อง และโกรทฮอร์โมนสูงขึ้น ช่วยปกป้องกล้ามเนื้อ'] },
+  { hours: 48, icon: '💪', title: ['Growth hormone high', 'โกรทฮอร์โมนสูง'], detail: ['Growth hormone is well above normal and insulin sensitivity improves. Fasts this long are best done with a doctor\'s advice.', 'โกรทฮอร์โมนสูงกว่าปกติมาก และความไวต่ออินซูลินดีขึ้น การอดนานขนาดนี้ควรปรึกษาแพทย์'] },
+  { hours: 72, icon: '🛡️', title: ['Immune cell renewal', 'ฟื้นฟูเซลล์ภูมิคุ้มกัน'], detail: ['Old immune cells are broken down and new ones made. Very long fasts need medical supervision.', 'เซลล์ภูมิคุ้มกันเก่าถูกสลายและสร้างใหม่ การอดนานมากควรอยู่ในความดูแลของแพทย์'] },
+];
+
+const pick = (pair: [string, string]) => t(pair[0], pair[1]);
+
+/** The stage at `hours` into a fast, the next one, and how long until it. */
+export function fastStage(hours: number): { index: number; stage: FastStage; next: FastStage | null; toNext: number | null } {
+  let index = 0;
+  for (const [i, st] of FAST_STAGES.entries()) if (hours >= st.hours) index = i;
+  const next = FAST_STAGES[index + 1] ?? null;
+  return { index, stage: FAST_STAGES[index], next, toNext: next ? next.hours - hours : null };
+}
+
+/** The stages in the current language, for the app (with which are reached). */
+export function stagesView(hours: number | null) {
+  const cur = hours === null ? -1 : fastStage(hours).index;
+  return FAST_STAGES.map((st, i) => ({ hours: st.hours, icon: st.icon, title: pick(st.title), detail: pick(st.detail), reached: i <= cur, current: i === cur }));
+}
+
+/** Two lines for /fast: the stage now, and the next one. */
+export function stageLines(hours: number): string[] {
+  const { stage, next, toNext } = fastStage(hours);
+  return [
+    `${stage.icon} ${pick(stage.title)}: ${pick(stage.detail)}`,
+    ...(next && toNext !== null ? [t(`⏭️ Next: ${next.icon} ${pick(next.title)} in ${duration(toNext)}`, `⏭️ ถัดไป: ${next.icon} ${pick(next.title)} ในอีก ${duration(toNext)}`)] : []),
+  ];
+}
+
+export const STAGES_NOTE = ["(Typical timings; they vary from person to person. Not medical advice.)", '(เวลาโดยประมาณ แตกต่างกันในแต่ละคน ไม่ใช่คำแนะนำทางการแพทย์)'] as [string, string];

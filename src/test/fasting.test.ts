@@ -198,7 +198,7 @@ describe('fasting for the AI', () => {
     expect(store.fasting(CHAT).plan).toEqual({ fastHours: 18, windowStart: '13:00', reminders: true });
     const marked = await runTool('fasting_mark', { kind: 'start', at: '2026-11-06T19:00:00+07:00' }, ctx);
     expect(marked.content).toContain('Recorded: fast started at');
-    expect(marked.content).toContain('fasting 22h 00m since last bite at 19:00 (goal 18h, reached)');
+    expect(marked.content).toContain('fasting 22h 00m since last bite at 19:00 (goal 18h, reached; typical stage now: Autophagy and cellular cleanup)');
     const status = (await runTool('fasting_status', {}, ctx)).content;
     expect(status).toContain('streak 1 day(s)');
     expect(status).toContain('No finished fasts');
@@ -212,7 +212,7 @@ describe('fasting for the AI', () => {
     const s = () => summarize(store.fasting(CHAT), store.food(CHAT), NOW, TZ);
     expect(fastingNote(s(), NOW, TZ)).toBe('');
     store.setFastingPlan(CHAT, { fastHours: 16 });
-    expect(fastingNote(s(), NOW, TZ)).toBe('Intermittent fasting: plan 16:8; fasting 22h 00m since last bite at 19:00 (goal 16h, reached); streak 1 day(s).');
+    expect(fastingNote(s(), NOW, TZ)).toBe('Intermittent fasting: plan 16:8; fasting 22h 00m since last bite at 19:00 (goal 16h, reached; typical stage now: Autophagy and cellular cleanup); streak 1 day(s).');
   });
 
   it('runs the window reminders from the scheduler at the plan times', async () => {
@@ -235,5 +235,28 @@ describe('fasting for the AI', () => {
     store.addFood(CHAT, meal('2026-11-06', '11:30'));
     const out = buildExport(store, new HealthDb(null), CHAT, TZ, NOW);
     expect(out.summary).toContain('fasting.csv (1 fasts)');
+  });
+});
+
+describe('stages of a fast', () => {
+  it('names the stage and the next one by hours fasted', async () => {
+    const { fastStage, stageLines, stagesView, FAST_STAGES } = await import('../fasting');
+    expect(fastStage(0).stage.title[0]).toBe('Digesting');
+    expect(fastStage(5).stage.title[0]).toBe('Insulin level decreases');
+    expect(fastStage(9).stage.title[0]).toBe('Glycogen breakdown');
+    const k = fastStage(17.5);
+    expect(k.stage.title[0]).toBe('Ketosis begins!');
+    expect(k.next?.title[0]).toBe('Autophagy and cellular cleanup');
+    expect(k.toNext).toBe(0.5);
+    expect(fastStage(80)).toMatchObject({ next: null, toNext: null });
+    expect(stageLines(17.5)).toEqual([
+      '⚡ Ketosis begins!: Your liver turns fat into ketones, an extra fuel for your brain and muscles.',
+      '⏭️ Next: ♻️ Autophagy and cellular cleanup in 0h 30m',
+    ]);
+    const v = stagesView(17.5);
+    expect(v).toHaveLength(FAST_STAGES.length);
+    expect(v.filter((s) => s.reached).map((s) => s.hours)).toEqual([0, 4, 8, 12, 16]);
+    expect(v.find((s) => s.current)!.hours).toBe(16);
+    expect(stagesView(null).some((s) => s.reached)).toBe(false);
   });
 });

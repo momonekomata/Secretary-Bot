@@ -364,6 +364,11 @@ The bot measures your fasts from the food diary, so logging what you eat is all 
 - Ask in chat too ("how is my fasting this week?"). The morning briefing has a one-line fasting note, and `/export`
   includes `fasting.csv`.
 - Only logged meals count: a meal you forget to log makes a fast look longer than it was.
+- **Stages:** while you fast, `/fast` and the app show what typically happens in the body at that point, and the next stage:
+  🍽️ digesting (0 h) → 📉 insulin level decreases (4 h) → 🔋 glycogen breakdown (8 h) → 🔥 fat burning (12 h) →
+  ⚡ ketosis begins (16 h) → ♻️ autophagy and cellular cleanup (18 h) → 🧬 deeper ketosis and autophagy (24 h) →
+  💪 growth hormone high (48 h) → 🛡️ immune cell renewal (72 h). The timings are typical, they vary from person to person,
+  and they're for motivation, not medical advice. In the app, Today shows the current stage and Health the whole timeline.
 
 ---
 

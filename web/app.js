@@ -68,10 +68,13 @@ const locale = () => (getLang() === 'th' ? 'th-TH' : 'en-GB');
 export const fmtTime = (iso) => new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', timeZone: tz });
 export const fmtDate = (iso, opts = { weekday: 'long', day: 'numeric', month: 'long' }) => new Date(iso).toLocaleDateString(locale(), { ...opts, timeZone: tz });
 
-/** A meter: value against a limit; near (≥ 90 %) and over switch to a status colour (the caller adds icon + label). */
-export function meter(value, max, label) {
+/**
+ * A meter: value against a limit; near (≥ 90 %) and over switch to a status colour (the caller adds icon + label).
+ * For goals you want to reach (water, a fast) pass { goal: true }: filling up is good, so no warning colours.
+ */
+export function meter(value, max, label, { goal = false } = {}) {
   const ratio = max > 0 ? value / max : 0;
-  const cls = ratio > 1 ? 'over' : ratio >= 0.9 ? 'near' : '';
+  const cls = goal ? '' : ratio > 1 ? 'over' : ratio >= 0.9 ? 'near' : '';
   return `<div class="meter ${cls}" role="meter" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${value}" aria-label="${esc(label)}"><i style="width:${Math.min(100, Math.max(0, ratio * 100)).toFixed(1)}%"></i></div>`;
 }
 
