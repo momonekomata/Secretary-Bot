@@ -108,6 +108,33 @@ describe('steps from Health Sync files', () => {
     const watch = parseCsv('Date,Time,Steps\n2026.11.06 08:00:00,08:00:00,120\n2026.11.06 08:01:00,08:01:00,80\n');
     expect(countSteps(watch, true)).toBe(200);
   });
+
+  // A phone writing alone: random seconds, so now and then a row lands on a whole minute by chance.
+  const phoneDay = (n: number) => {
+    let csv = 'Date,Time,Steps\n';
+    for (let i = 0; i < n; i++) {
+      const h = String(8 + Math.floor(i / 60)).padStart(2, '0');
+      const m = String(i % 60).padStart(2, '0');
+      const s = i % 25 === 7 ? '00' : String(10 + (i % 40)).padStart(2, '0');
+      csv += `2026.11.06 ${h}:${m}:${s},${h}:${m}:${s},10\n`;
+    }
+    return parseCsv(csv);
+  };
+
+  it("counts every row of a phone-only file, even when a few land on a whole minute", () => {
+    const rows = phoneDay(200);
+    expect(rows.filter((r) => /:00$/.test(r.Date)).length).toBe(8);
+    expect(countSteps(rows, true)).toBe(2000);
+  });
+
+  it("takes the larger of a 00:00:00 running total and the day's other rows, never both", () => {
+    const head = 'Date,Time,Steps\n2026.11.06 00:00:00,00:00:00,1500\n';
+    const stale = parseCsv(head + '2026.11.06 13:03:15,13:03:15,40\n2026.11.06 13:04:27,13:04:27,60\n');
+    expect(countSteps(stale, true)).toBe(1500);
+    const behind = parseCsv(head.replace('1500', '30') + '2026.11.06 13:03:15,13:03:15,40\n2026.11.06 13:04:27,13:04:27,60\n');
+    expect(countSteps(behind, true)).toBe(100);
+    expect(countSteps(parseCsv(head), true)).toBe(1500);
+  });
 });
 
 describe('Health Sync', () => {
