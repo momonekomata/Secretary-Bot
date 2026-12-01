@@ -304,7 +304,7 @@ export class WebApp {
       const params = match(route.path, sub);
       if (!params) continue;
       // Photos sent in chat need a larger body (checked after sign-in, so only the owner can send one).
-      const body = method === 'GET' || method === 'DELETE' ? {} : await readJson(req, sub === '/chat/photo' ? 15_000_000 : 200_000);
+      const body = method === 'GET' || method === 'DELETE' ? {} : await readJson(req, sub === '/chat/photo' || sub === '/pictures/upload' ? 15_000_000 : 200_000);
       const out = await route.run({ user, params, body, query: url.searchParams });
       if (out.file) {
         res.writeHead(out.status ?? 200, this.headers({ 'Content-Type': out.file.type, 'Cache-Control': 'private, max-age=300' })).end(out.file.data);

@@ -14,6 +14,7 @@ import { fetchNews, formatNews } from './news';
 import type { City, Store } from './store';
 import { formatTime, localClock, localDay, parseHHMM, REPEATS, type Repeat } from './time';
 import { findLessons, lessonDetail, recordQuiz, saveLesson, today as lessonDay } from './lessons';
+import { cleanMood } from './moods';
 import { ASPECTS, type Aspect, type Pictures } from './pictures';
 import { CHARACTER_SECTIONS, editCharacter, findSection, type CharacterEdit } from './character';
 import { DEFAULT_GOAL_ML, DEFAULT_PRESETS, MAX_ML, parseAmount, waterSummary } from './water';
@@ -443,6 +444,16 @@ const PICTURES: ToolSpec[] = [
       'Choose the reference portrait used to keep your look the same in every picture: "last_picture" when the user likes the last one you drew ("use this as your look"), ' +
       '"user_photo" when they send art of you with this message, "clear" to drop it.',
     parameters: obj({ source: { type: 'string', enum: ['last_picture', 'user_photo', 'clear'], description: 'Where the reference comes from.' } }),
+  },
+  {
+    name: 'picture_mood_set',
+    description:
+      'Give one of your moods a picture, shown with your replies in that mood: "use this photo for your shy face" (user_photo, sent with this message), ' +
+      '"that one is your happy face" (last_picture), or "clear" to remove it. Moods: happy, smile, excited, love, shy, playful, surprised, thinking, serious, worried, sad, crying, angry, sleepy, or a new one the user names.',
+    parameters: obj({
+      mood: str('The mood, e.g. "shy".'),
+      source: { type: 'string', enum: ['user_photo', 'last_picture', 'clear'], description: 'Where the picture comes from.' },
+    }),
   },
 ];
 
@@ -1067,9 +1078,34 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
           const img = ctx.turnImages?.[0];
           if (!img) return fail('The user did not send a photo with this message.');
           pics.setReference(img);
-          return ok('Saved the photo the user sent as your reference portrait.');
+          pics.addUpload(img);
+          return ok('Saved the photo the user sent as your reference portrait (and in your gallery).');
         }
         return pics.setReference('last') ? ok('Saved your last picture as the reference portrait.') : fail('There is no picture yet to use; draw one first.');
+      }
+      case 'picture_mood_set': {
+        const pics = ctx.pictures;
+        if (!pics) return fail('Pictures are not available.');
+        const mood = cleanMood(s('mood'));
+        if (!mood) return fail('Name the mood, e.g. "shy".');
+        const moods = { ...(ctx.store.settings().moodPictures ?? {}) };
+        const src = s('source');
+        if (src === 'clear') delete moods[mood];
+        else if (src === 'user_photo') {
+          const img = ctx.turnImages?.[0];
+          if (!img) return fail('The user did not send a photo with this message.');
+          moods[mood] = pics.addUpload(img, `${mood} mood`).id;
+        } else {
+          const last = pics.gallery()[0];
+          if (!last) return fail('There is no picture yet; draw one or ask the user to send one.');
+          moods[mood] = last.id;
+        }
+        ctx.store.updateSettings({ moodPictures: Object.keys(moods).length ? moods : undefined });
+        return ok(
+          src === 'clear'
+            ? `The ${mood} mood has no picture now.`
+            : `The ${mood} mood now has its picture. Moods with pictures: ${Object.keys(moods).join(', ')}. From now on tag each reply with a mood.`,
+        );
       }
       case 'roleplay_start':
         if (!s('scenario')) return fail('Describe the scene.');

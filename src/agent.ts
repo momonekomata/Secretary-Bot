@@ -4,6 +4,7 @@ import type { Google } from './google';
 import type { ImageInput, Provider, ToolSpec } from './llm/types';
 import { characterPrompt, isBirthday, type Character } from './character';
 import type { Pictures } from './pictures';
+import { moodInstruction, splitMood } from './moods';
 import type { Hermes } from './hermes';
 import { lessonsNote } from './lessons';
 import { DEFAULT_GOAL_ML } from './water';
@@ -72,7 +73,7 @@ export function effectiveLimits(billing: Config['billing'], settings: Settings):
   return out;
 }
 
-export function systemPrompt(cfg: Pick<Config, 'botName' | 'persona'>, google: boolean, personality = '', preferences: string[] = [], character?: Character): string {
+export function systemPrompt(cfg: Pick<Config, 'botName' | 'persona'>, google: boolean, personality = '', preferences: string[] = [], character?: Character, moods: string[] = []): string {
   return [
     `You are ${cfg.botName}, the user's personal secretary and news curator, living in their Telegram and LINE chats.`,
     personality
@@ -80,6 +81,7 @@ export function systemPrompt(cfg: Pick<Config, 'botName' | 'persona'>, google: b
         'Personality never outweighs accuracy, honesty, safety, or what the user actually asked for, and keep replies just as short.'
       : '',
     characterPrompt(character),
+    moodInstruction(moods),
     'You help with planning, scheduling, email, research, writing and translation, and keep the user up to date on news they care about. ' +
       "You are also the user's Japanese study companion: they study kanji with WaniKani and grammar with Bunpro.",
     'Reply in the language the user writes in (often Thai, English, or Japanese), unless their standing preferences below say otherwise. When you use Japanese words for a learner, add the reading in hiragana and a short gloss the first time.',
@@ -147,6 +149,16 @@ export class Agent {
     this.tools = toolSpecs({ wanikani: !!cfg.wanikaniToken, google, maps: !!maps });
   }
 
+  /** The mood each chat's last reply was tagged with (taken by the channel, to send that mood's picture). */
+  private moods = new Map<string, string>();
+
+  /** The mood of the last reply in `chatKey`, once (then forgotten). */
+  takeMood(chatKey: string): string | null {
+    const m = this.moods.get(chatKey) ?? null;
+    this.moods.delete(chatKey);
+    return m;
+  }
+
   /** Pictures of the character (set once at start when a Gemini key exists). */
   pictures: Pictures | null = null;
 
@@ -177,9 +189,10 @@ export class Agent {
   private get system(): string {
     const s = this.store.settings();
     const prefs = s.preferences ?? [];
-    const key = `${this.botName}\u0000${s.persona ?? ''}\u0000${prefs.join('\u0001')}\u0000${JSON.stringify(s.character ?? {})}`;
+    const moods = Object.keys(s.moodPictures ?? {}).sort();
+    const key = `${this.botName}\u0000${s.persona ?? ''}\u0000${prefs.join('\u0001')}\u0000${JSON.stringify(s.character ?? {})}\u0000${moods.join(',')}`;
     if (this.systemCache?.key !== key) {
-      this.systemCache = { key, text: systemPrompt({ botName: this.botName, persona: this.cfg.persona }, !!this.google, s.persona ?? '', prefs, s.character) };
+      this.systemCache = { key, text: systemPrompt({ botName: this.botName, persona: this.cfg.persona }, !!this.google, s.persona ?? '', prefs, s.character, moods) };
     }
     return this.systemCache.text;
   }
@@ -418,6 +431,11 @@ export class Agent {
 
     let reply = result.refused ? t("Sorry, I can't help with that one.", 'ขอโทษนะ เรื่องนี้ช่วยไม่ได้จริง ๆ') : result.text;
     if (result.truncated && reply) reply += t('\n\n(…cut off, ask me to continue)', '\n\n(…ข้อความถูกตัด พิมพ์ให้ตอบต่อได้เลย)');
+    // The mood tag (when mood pictures are set) is taken off before anyone sees or stores the reply.
+    const tagged = splitMood(reply);
+    reply = tagged.text;
+    if (tagged.mood) this.moods.set(chatKey, tagged.mood);
+    else this.moods.delete(chatKey); // never a mood left over from an earlier reply
     if (!reply) reply = t('Hmm, I got lost in thought there. Could you ask again?', 'อืม คิดเพลินจนหลุดไปเลย ช่วยถามอีกครั้งได้ไหม');
     const attached = [
       input.images?.length ? `[sent ${input.images.length} photo(s)]` : '',
@@ -481,7 +499,7 @@ export class Agent {
       runTool: async () => ({ content: 'No tools in this mode.', isError: true }),
       onUsage: (u) => this.recordUsage(u, kind),
     });
-    const text = result.refused ? t("Sorry, I couldn't put that together.", 'ขอโทษนะ สรุปเรื่องนี้ให้ไม่ได้') : result.text || t('(nothing to report)', '(ไม่มีอะไรต้องรายงาน)');
+    const text = result.refused ? t("Sorry, I couldn't put that together.", 'ขอโทษนะ สรุปเรื่องนี้ให้ไม่ได้') : splitMood(result.text).text || t('(nothing to report)', '(ไม่มีอะไรต้องรายงาน)');
     return text + this.budgetFooter();
   }
 }

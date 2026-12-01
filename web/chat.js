@@ -1,6 +1,6 @@
 // A chat panel: messages and a box to answer, optionally with photos. Used for quizzes (Learn) and the Chat screen.
 // The conversation is the same one as in Telegram.
-import { api, esc, haptic, toast } from './app.js';
+import { api, esc, haptic, loadImages, toast } from './app.js';
 import { T } from './i18n.js';
 
 /** Turns the AI's text into safe HTML: escaped, with line breaks and **bold**. */
@@ -10,15 +10,18 @@ export function formatText(text) {
     .replace(/\n/g, '<br>');
 }
 
-function bubble(role, text, pictures = [], photos = []) {
+function bubble(role, text, pictures = [], photos = [], mood = null) {
   const pics = [...pictures.map((p) => `data:${p.mimeType};base64,${p.data}`), ...photos].map((src) => `<img class="pic" alt="" src="${esc(src)}">`).join('');
-  return `<div class="msg ${role}">${pics}${text ? `<div class="bubble">${formatText(text)}</div>` : ''}</div>`;
+  const body = `${pics}${text ? `<div class="bubble">${formatText(text)}</div>` : ''}`;
+  // A reply with a mood shows that mood's picture beside it.
+  if (mood?.pictureId) return `<div class="msg ${role} with-mood"><img class="mood-face" alt="${esc(mood.name)}" data-src="/pictures/${esc(mood.pictureId)}"><div>${body}</div></div>`;
+  return `<div class="msg ${role}">${body}</div>`;
 }
 
-/** Shrinks a photo to at most 1600 px (JPEG) before sending: smaller uploads, same reading for the AI. */
-async function shrink(file) {
+/** Shrinks a photo to at most `max` px (JPEG) before sending: smaller uploads, same reading for the AI. */
+export async function shrink(file, max = 1600) {
   const bmp = await createImageBitmap(file);
-  const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(bmp.width * scale);
   canvas.height = Math.round(bmp.height * scale);
@@ -33,7 +36,7 @@ async function shrink(file) {
  */
 export function chatPanel(el, { first = null, history = [], photos = false, placeholder = '' } = {}) {
   el.innerHTML = `<div class="chat">
-      <div class="msgs" aria-live="polite">${history.map((h) => bubble(h.role === 'user' ? 'me' : 'bot', h.text)).join('')}${first ? bubble('bot', first.text, first.pictures) : ''}</div>
+      <div class="msgs" aria-live="polite">${history.map((h) => bubble(h.role === 'user' ? 'me' : 'bot', h.text)).join('')}${first ? bubble('bot', first.text, first.pictures, [], first.mood) : ''}</div>
       <div class="attached" hidden></div>
       <form class="composer">
         ${photos ? `<label class="icon-btn" title="${esc(T('addPhoto'))}"><input type="file" accept="image/*" multiple hidden><span aria-hidden="true">📷</span><span class="sr">${esc(T('addPhoto'))}</span></label>` : ''}
@@ -46,8 +49,9 @@ export function chatPanel(el, { first = null, history = [], photos = false, plac
   const box = form.querySelector('textarea');
   const attached = el.querySelector('.attached');
   let pending = [];
-  const add = (role, text, pictures, shown) => {
-    msgs.insertAdjacentHTML('beforeend', bubble(role, text, pictures, shown));
+  const add = (role, text, pictures, shown, mood) => {
+    msgs.insertAdjacentHTML('beforeend', bubble(role, text, pictures, shown, mood));
+    if (mood) void loadImages(msgs);
     msgs.lastElementChild?.scrollIntoView({ block: 'end', behavior: 'smooth' });
   };
   msgs.lastElementChild?.scrollIntoView({ block: 'end' });
@@ -99,7 +103,7 @@ export function chatPanel(el, { first = null, history = [], photos = false, plac
         ? await api('/chat/photo', { method: 'POST', body: { text, images: sending.map((p) => p.image) } })
         : await api('/chat', { method: 'POST', body: { text } });
       typing.remove();
-      add('bot', r.text, r.pictures);
+      add('bot', r.text, r.pictures, [], r.mood);
       haptic('success');
     } catch (err) {
       typing.remove();

@@ -776,6 +776,16 @@ scene and tap **Draw**; every picture is kept in the gallery, ⭐ makes one her 
 personality (a ready-made one or your own description), her name, spoken replies and voices (Thai and Japanese can
 differ) with the speaking style, your standing preferences, and what she remembers about you (✕ to forget something).
 
+**Photos of Runa.** On the Runa screen, **📷 Upload as her look** uses a photo from your phone as her profile picture
+(and as the reference for pictures she draws); **＋ Add photos** puts more in her gallery. You can also send a photo in
+chat and say "use this as your look". Uploads work without the Gemini key; drawing needs it.
+
+**Mood pictures.** Give each mood a picture (happy, smiling, excited, loving, shy, playful, surprised, thinking, serious,
+worried, sad, crying, pouting, sleepy, or a mood of your own): tap a mood, then pick a gallery picture or upload one.
+Or tell her in chat: "use this photo for your shy face". Once any mood has a picture, Runa picks the mood of each
+reply and shows its picture: in the app's chat beside every reply, and in Telegram/LINE as a photo with the reply when
+her mood changes (or with every reply, or never: "In Telegram, send the mood picture" on the Runa screen).
+
 **Settings** (⚙︎): install the app; signed-in browsers (sign one out, or this device); the AI model and how hard it
 thinks; daily spending limits per AI (empty = off); AI costs for the last 30 days; news topics and your city; the daily
 schedule; **Check connections**; running Hermes tasks; and **Download my data** (the same .zip as `/export`).

@@ -2,6 +2,7 @@
 // preferences and what she remembers about you.
 import { api, esc, fmtDate, loadImages, toast } from '../app.js';
 import { T } from '../i18n.js';
+import { shrink } from '../chat.js';
 
 const SECTION_ICON = { looks: '👀', birthday: '🎂', likes: '💖', dislikes: '💢', quirks: '✨', habits: '🔁', speech: '💬', backstory: '📖', other: '📝' };
 
@@ -31,7 +32,7 @@ function personaCard(d) {
 }
 
 function picturesCard(p) {
-  if (!p.available) return '';
+  if (!p.stored) return '';
   const items = p.gallery
     .map(
       (g) => `<figure><img alt="${esc(g.scene)}" data-src="/pictures/${esc(g.id)}" data-view="${esc(g.id)}" loading="lazy">
@@ -39,10 +40,66 @@ function picturesCard(p) {
     )
     .join('');
   return `<section class="card"><h2>🎨 ${esc(T('pictures'))} ${p.reference ? `<span class="badge">⭐ ${esc(T('hasLook'))}</span>` : ''}</h2>
-    <form class="inline" id="draw"><input name="scene" maxlength="500" placeholder="${esc(T('drawHint'))}" aria-label="${esc(T('drawHint'))}"><button class="btn" type="submit">${esc(T('draw'))}</button></form>
-    <form class="inline" id="style"><input name="style" maxlength="300" value="${esc(p.style)}" placeholder="${esc(T('styleHint'))}" aria-label="${esc(T('style'))}"><button class="btn ghost" type="submit">${esc(T('save'))}</button></form>
+    <div class="upload-row">
+      <label class="btn ghost"><input type="file" accept="image/*" hidden data-upload="look">📷 ${esc(T('uploadLook'))}</label>
+      <label class="btn ghost"><input type="file" accept="image/*" multiple hidden data-upload="gallery">＋ ${esc(T('uploadGallery'))}</label>
+    </div>
+    ${p.available ? `<form class="inline" id="draw"><input name="scene" maxlength="500" placeholder="${esc(T('drawHint'))}" aria-label="${esc(T('drawHint'))}"><button class="btn" type="submit">${esc(T('draw'))}</button></form>
+    <form class="inline" id="style"><input name="style" maxlength="300" value="${esc(p.style)}" placeholder="${esc(T('styleHint'))}" aria-label="${esc(T('style'))}"><button class="btn ghost" type="submit">${esc(T('save'))}</button></form>` : ''}
     <p class="muted small" id="draw-out" style="margin:8px 0"></p>
     ${items ? `<div class="gallery">${items}</div>` : `<p class="empty">${esc(T('noPictures'))}</p>`}</section>`;
+}
+
+/** Mood pictures: one tile per mood (its picture, or ＋), the Telegram setting, and a box for a mood of your own. */
+function moodsCard(m, stored) {
+  if (!stored) return '';
+  const tiles = m.list
+    .map((x) => `<button type="button" class="mood-tile" data-mood="${esc(x.name)}">${x.pictureId ? `<img alt="" data-src="/pictures/${esc(x.pictureId)}">` : `<span class="empty-face">${esc(x.emoji)}</span>`}<span>${esc(x.label)}</span></button>`)
+    .join('');
+  return `<section class="card"><h2>🎭 ${esc(T('moodPictures'))}</h2><p class="muted small" style="margin:0 0 10px">${esc(T('moodHint'))}</p>
+    <div class="moods">${tiles}</div>
+    <form class="inline" id="newmood"><input name="mood" maxlength="20" placeholder="${esc(T('ownMood'))}" aria-label="${esc(T('ownMood'))}"><button class="btn ghost" type="submit">＋</button></form>
+    <label class="field" style="margin-top:10px">${esc(T('moodSend'))}<select id="moodmode">${['change', 'always', 'off'].map((x) => `<option value="${x}" ${m.mode === x ? 'selected' : ''}>${esc(T(`mm_${x}`))}</option>`).join('')}</select></label></section>`;
+}
+
+/** A bottom sheet to pick the picture for `mood`: from the gallery, a new upload, or none. */
+function moodPicker(mood, label, gallery, current, done) {
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  sheet.innerHTML = `<div role="dialog" aria-label="${esc(label)}"><h2 style="margin:0 0 10px;font-size:17px">${esc(T('pickFor', { m: label }))}</h2>
+    <div class="upload-row"><label class="btn"><input type="file" accept="image/*" hidden>📷 ${esc(T('uploadNew'))}</label>${current ? `<button class="btn ghost" type="button" data-none>${esc(T('removePicture'))}</button>` : ''}<button class="btn ghost" type="button" data-close>${esc(T('close'))}</button></div>
+    ${gallery.length ? `<div class="gallery">${gallery.map((g) => `<figure><img alt="${esc(g.scene)}" data-src="/pictures/${esc(g.id)}" data-pick="${esc(g.id)}" loading="lazy" ${g.id === current ? 'style="outline:3px solid var(--brand)"' : ''}></figure>`).join('')}</div>` : `<p class="empty">${esc(T('noPictures'))}</p>`}</div>`;
+  const close = () => sheet.remove();
+  sheet.addEventListener('click', (e) => e.target === sheet && close());
+  sheet.querySelector('[data-close]').addEventListener('click', close);
+  sheet.querySelector('[data-none]')?.addEventListener('click', async () => {
+    await api(`/moods/${encodeURIComponent(mood)}`, { method: 'PUT', body: { pictureId: null } });
+    close();
+    done();
+  });
+  sheet.querySelectorAll('[data-pick]').forEach((img) =>
+    img.addEventListener('click', async () => {
+      await api(`/moods/${encodeURIComponent(mood)}`, { method: 'PUT', body: { pictureId: img.dataset.pick } });
+      toast(T('saved'));
+      close();
+      done();
+    }),
+  );
+  sheet.querySelector('input[type=file]').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      const { image } = await shrink(f, 1280);
+      await api('/pictures/upload', { method: 'POST', body: { image, mood } });
+      toast(T('saved'));
+      close();
+      done();
+    } catch {
+      toast(T('badPhoto'));
+    }
+  });
+  document.body.append(sheet);
+  void loadImages(sheet);
 }
 
 function voiceCard(v) {
@@ -65,7 +122,7 @@ export async function render(el) {
   const d = await api('/runa');
   el.innerHTML = `<div class="hero"><span class="avatar">${d.pictures.reference ? '<img alt="" data-src="/avatar">' : '🐾'}</span>
       <form id="name" class="grow" style="flex:1"><label class="sr" for="bn">${esc(T('name'))}</label><input id="bn" name="name" value="${esc(d.botName)}" maxlength="40" style="font:600 22px var(--font);border:0;background:none;color:var(--ink);width:100%"></form></div>
-    ${characterCard(d)}${picturesCard(d.pictures)}${personaCard(d)}${voiceCard(d.voice)}
+    ${characterCard(d)}${picturesCard(d.pictures)}${moodsCard(d.moods, d.pictures.stored)}${personaCard(d)}${voiceCard(d.voice)}
     ${listCard(`📌 ${esc(T('preferences'))}`, d.preferences.map((p, i) => ({ id: i, text: p })), 'delpref', `<form class="inline" id="addpref"><input name="text" maxlength="200" placeholder="${esc(T('prefHint'))}" aria-label="${esc(T('preferences'))}"><button class="btn ghost" type="submit">＋</button></form>`)}
     ${listCard(`🧠 ${esc(T('memories'))}`, d.memories.map((m) => ({ id: m.id, text: m.text, sub: fmtDate(m.createdAt, { day: 'numeric', month: 'short' }) })), 'delmem')}`;
   void loadImages(el);
@@ -147,6 +204,37 @@ export async function render(el) {
     v.innerHTML = `<img alt="" src="${esc(img.src)}">`;
     v.addEventListener('click', () => v.remove());
     document.body.append(v);
+  });
+  on('input[data-upload]', 'change', async (e, input) => {
+    const look = input.dataset.upload === 'look';
+    let n = 0;
+    for (const f of [...e.target.files].slice(0, 10)) {
+      try {
+        const { image } = await shrink(f, 1280);
+        await api('/pictures/upload', { method: 'POST', body: { image, setLook: look } });
+        n++;
+      } catch {
+        toast(T('badPhoto'));
+      }
+    }
+    if (n) {
+      toast(look ? T('lookSaved') : T('saved'));
+      if (look) location.reload();
+      else await again();
+    }
+  });
+  on('[data-mood]', 'click', (_e, b) => {
+    const m = d.moods.list.find((x) => x.name === b.dataset.mood);
+    moodPicker(m.name, m.label, d.pictures.gallery, m.pictureId, again);
+  });
+  on('#newmood', 'submit', (e) => {
+    e.preventDefault();
+    const name = e.target.mood.value.trim();
+    if (name) moodPicker(name, name, d.pictures.gallery, null, again);
+  });
+  on('#moodmode', 'change', async (e) => {
+    await api('/mood-photos', { method: 'PUT', body: { mode: e.target.value } });
+    toast(T('saved'));
   });
   on('#voice', 'submit', async (e) => {
     e.preventDefault();

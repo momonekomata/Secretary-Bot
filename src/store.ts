@@ -157,6 +157,10 @@ export interface Settings {
   preferences?: string[];
   /** The bot's character sheet (looks, birthday, likes…), kept across personalities. */
   character?: Character;
+  /** A gallery picture of the character for each mood ("happy" → picture id), sent with replies in that mood. */
+  moodPictures?: Record<string, string>;
+  /** When to send the mood picture in Telegram/LINE: never, when the mood changes (default), or with every reply. */
+  moodPhotos?: 'off' | 'change' | 'always';
   /** Default art style for pictures of the character (/draw style). */
   pictureStyle?: string;
   /** Daily water goal (ml) and quick-add sizes. */
