@@ -35,6 +35,20 @@ export const DEFAULT_PRESETS: WaterPreset[] = [
 /** One drink is at most this much (typos like 6000 are refused). */
 export const MAX_ML = 3000;
 
+/**
+ * The water a drink gives, in ml. Alcohol makes the body pass extra urine, roughly 10 ml per gram of alcohol (a common
+ * rule of thumb), so an alcoholic drink counts its volume minus its alcohol and that loss, never below 0: a 5% beer of
+ * 330 ml gives about 183 ml, a glass of 12% wine or a shot of spirits nothing.
+ */
+export function drinkWater(volumeMl: number, alcoholPct = 0): number {
+  const ml = Math.max(0, volumeMl);
+  const pct = Math.min(100, Math.max(0, alcoholPct));
+  if (!pct) return Math.round(ml);
+  const alcoholMl = (ml * pct) / 100;
+  const extraUrine = alcoholMl * 0.789 * 10; // ethanol is 0.789 g/ml
+  return Math.max(0, Math.round(ml - alcoholMl - extraUrine));
+}
+
 const WORD_NUM: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, half: 0.5, หนึ่ง: 1, สอง: 2, สาม: 3, ครึ่ง: 0.5 };
 
 /**
