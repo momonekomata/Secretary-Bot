@@ -133,12 +133,17 @@ export class Telegram implements Channel {
     return this.request<T>(method, () => JSON.stringify(body), { 'Content-Type': 'application/json' });
   }
 
-  async send(chatId: string, text: string, buttons?: Button[][]) {
+  async send(chatId: string, text: string, buttons?: Button[][], silent = false) {
     const parts = chunkText(text, 4000);
     for (const [i, part] of parts.entries()) {
       const markup = i === parts.length - 1 ? inlineKeyboard(buttons) : undefined;
-      await this.call('sendMessage', { chat_id: chatId, text: part, ...(markup ? { reply_markup: markup } : {}) });
+      await this.call('sendMessage', { chat_id: chatId, text: part, ...(markup ? { reply_markup: markup } : {}), ...(silent ? { disable_notification: true } : {}) });
     }
+  }
+
+  /** A message that arrives without a sound or vibration (it still counts as unread). */
+  async sendSilently(chatId: string, text: string) {
+    await this.send(chatId, text, undefined, true);
   }
 
   async sendFile(chatId: string, name: string, data: Buffer, caption: string) {

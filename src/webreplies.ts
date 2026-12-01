@@ -1,6 +1,7 @@
 // Chat replies the app can collect later. A reply can take a minute (photos, tools), and a phone may drop the
 // request meanwhile (the app goes to the background, the network changes). The bot still finishes the turn, so
 // the app sends an id with each message and, if the request is lost, asks for the reply by that id.
+import { t } from './i18n';
 import { HttpError } from './webapp';
 
 interface Kept {
@@ -54,3 +55,13 @@ export class Replies {
 
 /** The bot's one store of replies (the chat and photo routes live in two route files). */
 export const sharedReplies = new Replies();
+
+/**
+ * The silent copy of an app chat for Telegram, so the Telegram chat has the whole conversation. Telegram can't show
+ * the user's own message as theirs, so the bot posts both sides. Photos and drawn pictures are noted, not resent.
+ */
+export function appChatCopy(o: { text: string; photos: number; reply: string; pictures: number; botName: string }): string {
+  const you = [o.photos ? `📷×${o.photos}` : '', o.text.trim()].filter(Boolean).join(' ');
+  const drawn = o.pictures ? t(` (🖼️ ${o.pictures} in the app)`, ` (🖼️ ${o.pictures} รูปในแอป)`) : '';
+  return [t('📱 From the app', '📱 จากแอป'), `${t('You', 'คุณ')}: ${you}`, '', `${o.botName}: ${o.reply.trim()}${drawn}`].join('\n');
+}

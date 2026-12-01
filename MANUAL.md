@@ -774,8 +774,9 @@ Every chart has a **Table** under it with the same numbers, and shows the value 
 **Chat** (💬 at the bottom right): talk to Runa in the app. It's the same conversation as in Telegram: she knows what
 you said on either side, and coming back to the app adds what was said in Telegram meanwhile. The app shows the
 conversation she remembers (the last 20 to 40 messages, or since `/new`); commands like `/water` and messages she sends
-on her own (reminders, briefings) stay in Telegram only. Telegram can't show messages you sent in the app, since a bot
-can't post as you. 📷 sends photos (food, slips, labels), up to 4 at a time. If the connection drops while she's
+on her own (reminders, briefings) stay in Telegram only. Telegram can't show your app messages as yours (a bot can't
+post as you), so Runa posts a copy of each app exchange there ("📱 From the app", your message and her answer) without
+a sound or vibration. Turn it off in Settings → The app → "Copy app chats to Telegram". 📷 sends photos (food, slips, labels), up to 4 at a time. If the connection drops while she's
 answering (the phone switched apps, the Wi-Fi changed), the app fetches her answer once it's back. If the message never
 got through, it goes back in the box to send again.
 
