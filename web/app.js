@@ -82,15 +82,25 @@ export function meter(value, max, label, { goal = false } = {}) {
  * Loads an image from the API into <img> elements with data-src (through api(), so Telegram's sign-in header goes
  * with it: a plain <img src> request would carry only the cookie).
  */
+const imageCache = new Map();
 export async function loadImages(root) {
   for (const img of root.querySelectorAll('img[data-src]')) {
     const path = img.dataset.src;
     img.removeAttribute('data-src');
-    api(path)
-      .then((blob) => (img.src = URL.createObjectURL(blob)))
-      .catch(() => img.remove());
+    // The same picture (e.g. her face beside every reply) is fetched once.
+    if (!imageCache.has(path)) imageCache.set(path, api(path).then((blob) => URL.createObjectURL(blob)));
+    imageCache
+      .get(path)
+      .then((url) => (img.src = url))
+      .catch(() => {
+        imageCache.delete(path);
+        img.remove();
+      });
   }
 }
+
+/** Whether Runa has a profile picture (shown in the header and beside her replies). */
+export const hasAvatar = () => !!me?.avatar;
 
 export function toast(text) {
   const el = document.createElement('div');
