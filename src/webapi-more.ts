@@ -262,7 +262,7 @@ export function moreRoutes(deps: MoreDeps): Route[] {
         if (!img || !IMAGE_TYPES.includes(String(img.mediaType)) || typeof img.data !== 'string' || !/^[A-Za-z0-9+/=]+$/.test(img.data)) throw new HttpError(400, 'Not an image');
         const image = { mediaType: String(img.mediaType) as 'image/jpeg', data: img.data };
         const mood = body.mood ? cleanMood(String(body.mood)) : '';
-        const item = pics.addUpload(image, mood ? `${mood} mood` : 'uploaded photo');
+        const item = pics.addUpload(image, mood ? `${mood} mood` : body.setLook === true ? 'profile picture' : 'uploaded photo');
         if (body.setLook === true) pics.setReferenceFromGallery(item.id);
         if (mood) store.updateSettings({ moodPictures: { ...(store.settings().moodPictures ?? {}), [mood]: item.id } });
         return { status: 201, json: { item } };

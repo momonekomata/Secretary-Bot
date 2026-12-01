@@ -3,6 +3,7 @@
 import { api, esc, fmtDate, loadImages, toast } from '../app.js';
 import { T } from '../i18n.js';
 import { shrink } from '../chat.js';
+import { cropImage } from '../crop.js';
 
 const SECTION_ICON = { looks: '👀', birthday: '🎂', likes: '💖', dislikes: '💢', quirks: '✨', habits: '🔁', speech: '💬', backstory: '📖', other: '📝' };
 
@@ -188,10 +189,13 @@ export async function render(el) {
     await api('/picture-style', { method: 'PUT', body: { style: e.target.style.value } });
     toast(T('saved'));
   });
+  // ⭐ on a gallery picture: crop it, then the cropped copy becomes her look.
   on('[data-ref]', 'click', async (_e, b) => {
-    await api(`/pictures/${b.dataset.ref}/reference`, { method: 'POST' });
+    const cropped = await cropImage(await api(`/pictures/${b.dataset.ref}`));
+    if (!cropped) return;
+    await api('/pictures/upload', { method: 'POST', body: { image: cropped.image, setLook: true } });
     toast(T('lookSaved'));
-    await again();
+    location.reload();
   });
   on('[data-delpic]', 'click', async (_e, b) => {
     if (!confirm(T('confirmDelete'))) return;
@@ -207,6 +211,22 @@ export async function render(el) {
   });
   on('input[data-upload]', 'change', async (e, input) => {
     const look = input.dataset.upload === 'look';
+    if (look) {
+      // Her profile picture: crop it first (a square; the circle shows the avatar).
+      const f = e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      const cropped = await cropImage(f);
+      if (!cropped) return;
+      try {
+        await api('/pictures/upload', { method: 'POST', body: { image: cropped.image, setLook: true } });
+        toast(T('lookSaved'));
+        location.reload();
+      } catch (err) {
+        toast(err.message);
+      }
+      return;
+    }
     let n = 0;
     for (const f of [...e.target.files].slice(0, 10)) {
       try {

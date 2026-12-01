@@ -284,6 +284,11 @@ const STRINGS = {
   uploadNew: ['Upload a photo', 'อัปโหลดรูป'],
   removePicture: ['No picture', 'ไม่ใช้รูป'],
   close: ['Close', 'ปิด'],
+  cropTitle: ['Crop her profile picture', 'ครอปรูปโปรไฟล์ของเธอ'],
+  cropHint: ['Drag to move; pinch, scroll or use the slider to zoom. The circle is what the avatar shows.', 'ลากเพื่อเลื่อน บีบนิ้ว เลื่อนล้อเมาส์ หรือใช้แถบเลื่อนเพื่อซูม วงกลมคือส่วนที่จะแสดงเป็นรูปโปรไฟล์'],
+  zoom: ['Zoom', 'ซูม'],
+  cancel: ['Cancel', 'ยกเลิก'],
+  usePhoto: ['Use this', 'ใช้รูปนี้'],
 };
 
 let current = 'en';
