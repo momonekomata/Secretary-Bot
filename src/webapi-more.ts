@@ -12,6 +12,7 @@ import { localClock } from './time';
 import { geocode } from './weather';
 import { HttpError, type Route, type WebUser } from './webapp';
 import type { ChatReply } from './webapi';
+import { replyId, sharedReplies, type Replies } from './webreplies';
 
 /**
  * The web app's Runa page (character, personality, voice, preferences, memories, pictures), Settings (model, limits,
@@ -28,6 +29,8 @@ export interface MoreDeps {
   sessions?: { list(user: WebUser): unknown[]; signOut(user: WebUser, id: string): void };
   /** A chat turn with photos (see ApiDeps.chat). */
   chat?: (chatKey: string, text: string, forAi?: string, images?: { mediaType: string; data: string }[]) => Promise<ChatReply>;
+  /** Replies the app can collect by id if its request was lost (shared with the /chat route). */
+  replies?: Replies;
   now?: () => Date;
 }
 
@@ -445,7 +448,8 @@ export function moreRoutes(deps: MoreDeps): Route[] {
           .filter((i) => IMAGE_TYPES.includes(String(i.mediaType)) && typeof i.data === 'string' && /^[A-Za-z0-9+/=]+$/.test(i.data))
           .map((i) => ({ mediaType: String(i.mediaType), data: String(i.data) }));
         if (!images.length) throw new HttpError(400, 'No photo');
-        return { json: await deps.chat(user.chatKey, String(body.text ?? '').slice(0, 4000), undefined, images) };
+        const chat = deps.chat;
+        return { json: await (deps.replies ?? sharedReplies).keep(user.chatKey, replyId(body.id), () => chat(user.chatKey, String(body.text ?? '').slice(0, 4000), undefined, images)) };
       },
     },
   ];
