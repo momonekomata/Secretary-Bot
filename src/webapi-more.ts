@@ -96,6 +96,8 @@ export function moreRoutes(deps: MoreDeps): Route[] {
       topics: s.newsTopics ?? deps.cfg.news.defaultTopics,
       city: s.city ? `${s.city.name}${s.city.country ? `, ${s.city.country}` : ''}` : null,
       quizTime: s.quizTime ?? null,
+      // Only Telegram can post a copy silently; LINE sign-ins don't get the switch.
+      appChatCopies: user.chatKey.startsWith('telegram:') ? s.appChatCopies !== false : null,
       schedule: deps.cfg.schedule,
       sessions: deps.sessions?.list(user) ?? [],
       hermes: store.hermesRuns().filter((r) => r.chatKey === user.chatKey).map((r) => ({ task: r.task, started: new Date(r.started).toISOString(), deep: !!r.deep })),
@@ -295,6 +297,15 @@ export function moreRoutes(deps: MoreDeps): Route[] {
         if (!['off', 'change', 'always'].includes(String(body.mode))) throw new HttpError(400, 'off, change or always');
         store.updateSettings({ moodPhotos: body.mode as 'off' | 'change' | 'always' });
         return { json: { mode: body.mode } };
+      },
+    },
+    {
+      method: 'PUT',
+      path: '/app-chat-copies',
+      run: ({ body }) => {
+        if (typeof body.on !== 'boolean') throw new HttpError(400, 'on: true or false');
+        store.updateSettings({ appChatCopies: body.on ? undefined : false });
+        return { json: { on: body.on } };
       },
     },
     {

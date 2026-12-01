@@ -28,6 +28,8 @@ export interface Channel {
   send(chatId: string, text: string, buttons?: Button[][]): Promise<void>;
   /** Sends a file, where the platform supports it. */
   sendFile?(chatId: string, name: string, data: Buffer, caption: string): Promise<void>;
+  /** Sends without a sound or vibration, where the platform supports it. */
+  sendSilently?(chatId: string, text: string): Promise<void>;
 }
 
 export class Channels {
@@ -47,6 +49,14 @@ export class Channels {
   async send(chatKey: string, text: string, buttons?: Button[][]) {
     const [channel, id] = this.resolve(chatKey);
     await channel.send(id, text, buttons);
+  }
+
+  /** Sends without a sound where the platform can (Telegram). Elsewhere nothing is sent: returns false. */
+  async sendSilently(chatKey: string, text: string): Promise<boolean> {
+    const [channel, id] = this.resolve(chatKey);
+    if (!channel.sendSilently) return false;
+    await channel.sendSilently(id, text);
+    return true;
   }
 
   /** Sends a file where supported, otherwise just the caption. */

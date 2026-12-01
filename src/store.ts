@@ -164,6 +164,8 @@ export interface Settings {
   moodPictures?: Record<string, string>;
   /** When to send the mood picture in Telegram/LINE: never, when the mood changes (default), or with every reply. */
   moodPhotos?: 'off' | 'change' | 'always';
+  /** A silent copy of each app chat in Telegram (false: none). On by default. */
+  appChatCopies?: boolean;
   /** Default art style for pictures of the character (/draw style). */
   pictureStyle?: string;
   /** Daily water goal (ml) and quick-add sizes. */

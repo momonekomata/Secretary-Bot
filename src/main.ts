@@ -18,6 +18,7 @@ import { Maps } from './maps';
 import { modelInfo } from './models';
 import { scanEmail, scanSummary } from './money';
 import { Pictures } from './pictures';
+import { appChatCopy } from './webreplies';
 import { WebApp } from './webapp';
 import { apiRoutes } from './webapi';
 import { moreRoutes } from './webapi-more';
@@ -238,6 +239,11 @@ const appChat = async (chatKey: string, text: string, forAi?: string, images?: {
   // The app shows the mood picture beside the reply (always, whatever the Telegram setting).
   const mood = agent.takeMood(chatKey);
   const moodId = mood ? store.settings().moodPictures?.[mood] : undefined;
+  // A silent copy in Telegram, so that chat has the whole conversation too (no sound or vibration).
+  if (store.settings().appChatCopies !== false && chatKey.startsWith('telegram:')) {
+    const copy = appChatCopy({ text, photos: images?.length ?? 0, reply, pictures: pics.length, botName: agent.botName });
+    channels.sendSilently(chatKey, copy).catch((e: Error) => console.log('App chat copy to Telegram failed:', e.message));
+  }
   return { text: reply, pictures: pics.map((p) => ({ mimeType: p.mimeType, data: p.data.toString('base64') })), mood: mood && moodId ? { name: mood, pictureId: moodId } : null };
 };
 // The web app / PWA under /app/ (also a Telegram Mini App), for the owner only.

@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Channels } from '../channel';
+import { Telegram } from '../telegram';
 import { Store } from '../store';
 import { apiRoutes } from '../webapi';
 import { moreRoutes } from '../webapi-more';
 import { match, type Route } from '../webapp';
-import { Replies, replyId } from '../webreplies';
-import { NOW } from './helpers';
+import { appChatCopy, Replies, replyId } from '../webreplies';
+import { NOW, testConfig } from './helpers';
 
 /** Made-up messages only. */
 const chat = 'telegram:1';
@@ -63,5 +65,45 @@ describe('replies kept for the app', () => {
     await call('POST', '/chat/photo', { id: 'photo-0001', text: 'receipt', images: [{ mediaType: 'image/jpeg', data: 'AAAA' }] });
     expect((await call('GET', '/chat/reply/photo-0001')).json).toMatchObject({ text: 'Got "receipt" with a photo' });
     expect((await call('GET', '/chat/reply/lost-00001')).status).toBe(404);
+  });
+});
+
+describe('silent copies of app chats in Telegram', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('posts both sides, noting photos and drawn pictures', () => {
+    expect(appChatCopy({ text: 'coffee for the team', photos: 1, reply: 'Logged ฿555 ☕', pictures: 0, botName: 'Runa' })).toBe(
+      '📱 From the app\nYou: 📷×1 coffee for the team\n\nRuna: Logged ฿555 ☕',
+    );
+    expect(appChatCopy({ text: 'draw yourself', photos: 0, reply: 'Here I am!', pictures: 2, botName: 'Runa' })).toContain('Runa: Here I am! (🖼️ 2 in the app)');
+  });
+
+  it('sends without a sound in Telegram, and not at all where that is not possible', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal('fetch', async (_u: string, init: RequestInit) => (bodies.push(JSON.parse(String(init.body))), Response.json({ ok: true, result: {} })));
+    const channels = new Channels();
+    channels.add(new Telegram({ ...testConfig().telegram, token: 't', apiUrl: '' }, {} as never, () => undefined));
+    channels.add({ prefix: 'line', send: async () => void bodies.push({ line: true }) });
+    expect(await channels.sendSilently('telegram:1', 'copy')).toBe(true);
+    expect(bodies).toEqual([{ chat_id: '1', text: 'copy', disable_notification: true }]);
+    expect(await channels.sendSilently('line:U1', 'copy')).toBe(false);
+    await channels.send('telegram:1', 'a reminder');
+    expect(bodies.at(-1)).toEqual({ chat_id: '1', text: 'a reminder' }); // other messages still ring
+  });
+
+  it('can be turned off in the app (Telegram sign-ins only)', async () => {
+    const store = new Store(null);
+    const routes = moreRoutes({ cfg: { timezone: 'Asia/Bangkok', defaultModel: 'x', defaultEffort: 'medium', schedule: {} as never, news: { defaultTopics: [] } as never, anthropicKey: '', geminiKey: '', botName: 'Runa' }, store, botName: () => 'Runa', agent: { spentToday: () => 0, limits: () => ({}) as never } });
+    const run = (method: Route['method'], path: string, chatKey: string, body: Record<string, unknown> = {}) =>
+      routes.find((r) => r.method === method && r.path === path)!.run({ user: { userId: '1', chatKey }, params: {}, body, query: new URLSearchParams() });
+    const view = async (chatKey: string) => ((await run('GET', '/settings', chatKey)).json as { appChatCopies: boolean | null }).appChatCopies;
+    expect(await view(chat)).toBe(true);
+    await run('PUT', '/app-chat-copies', chat, { on: false });
+    expect(store.settings().appChatCopies).toBe(false);
+    expect(await view(chat)).toBe(false);
+    expect(await view('line:U1')).toBeNull();
+    expect(() => run('PUT', '/app-chat-copies', chat, { on: 'yes' })).toThrow('on: true or false');
+    await run('PUT', '/app-chat-copies', chat, { on: true });
+    expect(store.settings().appChatCopies).toBeUndefined();
   });
 });

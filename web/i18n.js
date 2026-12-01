@@ -225,6 +225,7 @@ const STRINGS = {
   lastSeen: ['last used {d}', 'ใช้ล่าสุด {d}'],
   signOut: ['Sign out', 'ออกจากระบบ'],
   signOutHere: ['Sign out on this device', 'ออกจากระบบบนอุปกรณ์นี้'],
+  appChatCopies: ['Copy app chats to Telegram, silently (no sound)', 'คัดลอกแชทในแอปไปที่ Telegram แบบเงียบ (ไม่มีเสียงแจ้งเตือน)'],
   ai: ['AI', 'AI'],
   model: ['Model', 'โมเดล'],
   effort: ['How hard it thinks', 'ระดับการคิด'],

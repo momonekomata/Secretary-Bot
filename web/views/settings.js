@@ -12,6 +12,7 @@ function appCard(d) {
     .join('');
   return `<section class="card"><h2>📱 ${esc(T('theApp'))}</h2>
     ${canInstall() ? `<button class="btn" type="button" id="install">${esc(T('install'))}</button>` : `<p class="muted small" style="margin:0">${esc(T('installHint'))}</p>`}
+    ${d.appChatCopies === null ? '' : `<label class="check-row" style="margin-top:12px"><input type="checkbox" id="app-copies" ${d.appChatCopies ? 'checked' : ''}> ${esc(T('appChatCopies'))}</label>`}
     ${devices ? `<p class="small muted" style="margin:12px 0 0">${esc(T('devices'))}</p><ul class="list">${devices}</ul>` : ''}
     ${isTelegram() ? '' : `<button class="btn ghost" type="button" id="logout" style="margin-top:10px">${esc(T('signOutHere'))}</button>`}</section>`;
 }
@@ -80,6 +81,10 @@ export async function render(el) {
     { name: T('costs30'), xName: T('date'), height: 120 },
   );
 
+  on('#app-copies', 'change', async (e) => {
+    await api('/app-chat-copies', { method: 'PUT', body: { on: e.target.checked } });
+    toast(T('saved'));
+  });
   on('#install', 'click', async () => (await install()) && toast(T('installed')));
   on('#logout', 'click', async () => {
     await api('/logout', { method: 'POST' });
