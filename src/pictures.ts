@@ -200,17 +200,23 @@ export class Pictures {
     }
   }
 
-  private addToGallery(p: Picture, scene: string) {
+  /** Keeps a photo the user uploaded (e.g. art of the character) in the gallery. */
+  addUpload(image: ImageInput, note = 'uploaded photo'): GalleryItem {
+    return this.addToGallery({ data: Buffer.from(image.data, 'base64'), mimeType: image.mediaType, caption: '' }, note);
+  }
+
+  private addToGallery(p: Picture, scene: string): GalleryItem {
     const item: GalleryItem = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, at: new Date().toISOString(), scene: scene.slice(0, 300), mimeType: p.mimeType };
     if (!this.galleryDir) {
       this.memGallery = [...this.memGallery, { ...item, data: p.data }].slice(-GALLERY_MAX);
-      return;
+      return item;
     }
     mkdirSync(this.galleryDir, { recursive: true });
     writeFileSync(join(this.galleryDir, `${item.id}.img`), p.data);
     const all = [...this.galleryIndex(), item];
     for (const old of all.slice(0, Math.max(0, all.length - GALLERY_MAX))) rmSync(join(this.galleryDir, `${old.id}.img`), { force: true });
     writeFileSync(join(this.galleryDir, 'index.json'), JSON.stringify(all.slice(-GALLERY_MAX)));
+    return item;
   }
 
   /** Every saved picture, newest first. */
@@ -244,6 +250,10 @@ export class Pictures {
   removeFromGallery(id: string): boolean {
     const all = this.galleryIndex();
     if (!all.some((g) => g.id === id)) return false;
+    // A mood that used this picture has none now.
+    const moods = { ...(this.opts.store.settings().moodPictures ?? {}) };
+    for (const [m, pid] of Object.entries(moods)) if (pid === id) delete moods[m];
+    this.opts.store.updateSettings({ moodPictures: Object.keys(moods).length ? moods : undefined });
     if (!this.galleryDir) this.memGallery = this.memGallery.filter((g) => g.id !== id);
     else {
       rmSync(join(this.galleryDir, `${id}.img`), { force: true });

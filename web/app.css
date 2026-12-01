@@ -1036,3 +1036,76 @@ pre.status {
   text-align: center;
   flex: none;
 }
+
+.msg.with-mood {
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 92%;
+}
+.mood-face {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+  background: var(--page);
+  box-shadow: 0 0 0 1px var(--ring);
+}
+.moods {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
+  gap: 8px;
+}
+.mood-tile {
+  border: 0;
+  background: var(--page);
+  box-shadow: 0 0 0 1px var(--ring);
+  border-radius: 12px;
+  padding: 6px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--ink);
+}
+.mood-tile img,
+.mood-tile .empty-face {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  font-size: 22px;
+  color: var(--ink-2);
+}
+.sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.sheet > div {
+  background: var(--surface);
+  width: min(560px, 100%);
+  max-height: 80vh;
+  overflow: auto;
+  border-radius: 18px 18px 0 0;
+  padding: 16px 16px calc(env(safe-area-inset-bottom) + 16px);
+}
+.sheet .gallery img {
+  cursor: pointer;
+}
+.upload-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}

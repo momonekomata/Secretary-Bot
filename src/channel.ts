@@ -154,9 +154,14 @@ export class Secretary {
       let reply = await this.route(m);
       // Pictures the AI drew during this reply go out with it.
       const drawn = this.agent.pictures?.take(m.chatKey) ?? [];
+      const mood = this.agent.takeMood(m.chatKey);
       if (drawn.length) {
         const base = reply ?? { text: '' };
         reply = { ...base, pictures: [...(base.pictures ?? []), ...drawn], buttons: base.buttons ?? [[{ label: t('⭐ Use as my look', '⭐ ใช้เป็นลุคของฉัน'), command: '/draw look' }]] };
+      } else if (reply && mood) {
+        // The picture for the reply's mood, when one is set (and the setting says to send it now).
+        const pic = this.moodPicture(m.chatKey, mood);
+        if (pic) reply = { ...reply, pictures: [...(reply.pictures ?? []), pic] };
       }
       // Tasks the AI prepared for Hermes wait for the user's tap.
       const proposed = this.agent.hermes?.take(m.chatKey) ?? [];
@@ -166,6 +171,21 @@ export class Secretary {
       if (e instanceof BudgetExceeded) return { text: e.message };
       throw e;
     }
+  }
+
+  /** The mood each chat last got a picture for (so "when the mood changes" sends one only on a change). */
+  private lastMood = new Map<string, string>();
+
+  /** The picture for `mood` when one is set and the moodPhotos setting says to send it now. */
+  private moodPicture(chatKey: string, mood: string) {
+    const s = this.store.settings();
+    const id = s.moodPictures?.[mood];
+    const mode = s.moodPhotos ?? 'change';
+    if (!id || mode === 'off') return null;
+    if (mode === 'change' && this.lastMood.get(chatKey) === mood) return null;
+    const pic = this.agent.pictures?.galleryImage(id) ?? null;
+    if (pic) this.lastMood.set(chatKey, mood);
+    return pic;
   }
 
   private notifier: ((chatKey: string, text: string) => Promise<void>) | null = null;

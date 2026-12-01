@@ -2,7 +2,8 @@ import type { Limit } from './agent';
 import { CHARACTER_SECTIONS, editCharacter, findSection, type CharacterEdit } from './character';
 import type { Config, Effort } from './config';
 import { TTS_VOICES, findVoice } from './audio';
-import { lang } from './i18n';
+import { lang, t } from './i18n';
+import { cleanMood, MOODS } from './moods';
 import { MODELS } from './models';
 import { findPersona, PERSONAS } from './personas';
 import type { Pictures } from './pictures';
@@ -48,7 +49,16 @@ export function moreRoutes(deps: MoreDeps): Route[] {
       personas: PERSONAS.map((p) => ({ key: p.key, label: p.label, description: p.description })),
       character: s.character ?? {},
       sections: CHARACTER_SECTIONS,
-      pictures: { available: !!pics?.available, reference: !!pics?.hasReference, style: s.pictureStyle ?? '', gallery: pics?.gallery() ?? [] },
+      pictures: { available: !!pics?.available, stored: !!pics, reference: !!pics?.hasReference, style: s.pictureStyle ?? '', gallery: pics?.gallery() ?? [] },
+      moods: {
+        mode: s.moodPhotos ?? 'change',
+        list: [
+          ...MOODS.map(([name, emoji, en, th]) => ({ name, emoji, label: t(en, th), pictureId: s.moodPictures?.[name] ?? null })),
+          ...Object.entries(s.moodPictures ?? {})
+            .filter(([name]) => !MOODS.some(([n]) => n === name))
+            .map(([name, id]) => ({ name, emoji: '✨', label: name, pictureId: id })),
+        ],
+      },
       voice: { replies: s.voiceReplies ?? null, style: s.speakingStyle ?? '', voice: s.ttsVoice ?? 'Kore', th: s.ttsVoiceByLang?.th ?? null, ja: s.ttsVoiceByLang?.ja ?? null, voices: TTS_VOICES },
       preferences: s.preferences ?? [],
       memories: store.memories(user.chatKey).map((m) => ({ id: m.id, text: m.text, createdAt: m.createdAt })),
@@ -241,6 +251,47 @@ export function moreRoutes(deps: MoreDeps): Route[] {
       run: ({ params }) => {
         if (!pics?.removeFromGallery(params.id)) throw new HttpError(404, 'No such picture');
         return { json: { ok: true } };
+      },
+    },
+    {
+      method: 'POST',
+      path: '/pictures/upload',
+      run: ({ body }) => {
+        if (!pics) throw new HttpError(503, 'Pictures are not available');
+        const img = body.image as { mediaType?: unknown; data?: unknown } | undefined;
+        if (!img || !IMAGE_TYPES.includes(String(img.mediaType)) || typeof img.data !== 'string' || !/^[A-Za-z0-9+/=]+$/.test(img.data)) throw new HttpError(400, 'Not an image');
+        const image = { mediaType: String(img.mediaType) as 'image/jpeg', data: img.data };
+        const mood = body.mood ? cleanMood(String(body.mood)) : '';
+        const item = pics.addUpload(image, mood ? `${mood} mood` : 'uploaded photo');
+        if (body.setLook === true) pics.setReferenceFromGallery(item.id);
+        if (mood) store.updateSettings({ moodPictures: { ...(store.settings().moodPictures ?? {}), [mood]: item.id } });
+        return { status: 201, json: { item } };
+      },
+    },
+    {
+      method: 'PUT',
+      path: '/moods/:mood',
+      run: ({ params, body }) => {
+        const mood = cleanMood(params.mood);
+        if (!mood) throw new HttpError(400, 'Name the mood');
+        const moods = { ...(store.settings().moodPictures ?? {}) };
+        if (body.pictureId === null) delete moods[mood];
+        else {
+          const id = String(body.pictureId ?? '');
+          if (!pics?.galleryImage(id)) throw new HttpError(404, 'No such picture');
+          moods[mood] = id;
+        }
+        store.updateSettings({ moodPictures: Object.keys(moods).length ? moods : undefined });
+        return { json: { moods } };
+      },
+    },
+    {
+      method: 'PUT',
+      path: '/mood-photos',
+      run: ({ body }) => {
+        if (!['off', 'change', 'always'].includes(String(body.mode))) throw new HttpError(400, 'off, change or always');
+        store.updateSettings({ moodPhotos: body.mode as 'off' | 'change' | 'always' });
+        return { json: { mode: body.mode } };
       },
     },
     {

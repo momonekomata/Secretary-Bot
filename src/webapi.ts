@@ -39,6 +39,8 @@ export interface ApiDeps {
 export interface ChatReply {
   text: string;
   pictures: { mimeType: string; data: string }[];
+  /** The reply's mood and its picture, when mood pictures are set. */
+  mood?: { name: string; pictureId: string } | null;
 }
 
 export interface WaniKaniView {

@@ -199,7 +199,8 @@ const pictures = new Pictures({
   guard: () => agent.checkBudget('gemini'),
   onUsage: (u) => agent.recordUsage(u, 'picture'),
 });
-agent.setPictures(pictures.available ? pictures : null);
+// Always kept for the gallery, uploads and mood pictures; drawing (and its AI tools) needs a Gemini key.
+agent.setPictures(pictures);
 // Hermes Agent on the user's server: the AI prepares tasks, the user taps Send.
 const hermes = new Hermes({
   ...config.hermes,
@@ -233,7 +234,10 @@ const appChat = async (chatKey: string, text: string, forAi?: string, images?: {
   const reply = await agent.reply({ chatKey, text, fileText: forAi, images: images as ImageInput[] | undefined, kind: 'app' });
   agent.hermes?.take(chatKey);
   const pics = agent.pictures?.take(chatKey) ?? [];
-  return { text: reply, pictures: pics.map((p) => ({ mimeType: p.mimeType, data: p.data.toString('base64') })) };
+  // The app shows the mood picture beside the reply (always, whatever the Telegram setting).
+  const mood = agent.takeMood(chatKey);
+  const moodId = mood ? store.settings().moodPictures?.[mood] : undefined;
+  return { text: reply, pictures: pics.map((p) => ({ mimeType: p.mimeType, data: p.data.toString('base64') })), mood: mood && moodId ? { name: mood, pictureId: moodId } : null };
 };
 // The web app / PWA under /app/ (also a Telegram Mini App), for the owner only.
 const webapp: WebApp = new WebApp({
@@ -247,7 +251,7 @@ const webapp: WebApp = new WebApp({
     store,
     botName: () => agent.botName,
     google,
-    pictures: pictures.available ? pictures : null,
+    pictures,
     healthDb: agent.health.db,
     scanEmail: google?.has('gmail')
       ? async (chatKey) => scanSummary(await scanEmail({ google, store, extract: (i, d) => agent.extract(i, d, 'money') }, chatKey, { days: 14, now: new Date(), timeZone: config.timezone }))
@@ -261,7 +265,7 @@ const webapp: WebApp = new WebApp({
       store,
       botName: () => agent.botName,
       agent,
-      pictures: pictures.available ? pictures : null,
+      pictures,
       status,
       exportZip: (chatKey) => buildExport(store, agent.health.db, chatKey, config.timezone, new Date()),
       sessions: { list: (user) => webapp.sessions(user), signOut: (user, id) => webapp.signOut(user, id) },

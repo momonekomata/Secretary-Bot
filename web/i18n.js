@@ -271,6 +271,19 @@ const STRINGS = {
   nextStage: ['Next: {s} in {h} h', 'ถัดไป: {s} ในอีก {h} ชม.'],
   fromHours: ['from {h} h', 'ตั้งแต่ {h} ชม.'],
   now: ['now', 'ตอนนี้'],
+  uploadLook: ['Upload as her look', 'อัปโหลดเป็นลุคของเธอ'],
+  uploadGallery: ['Add photos', 'เพิ่มรูป'],
+  moodPictures: ['Mood pictures', 'รูปตามอารมณ์'],
+  moodHint: ['Give each mood a picture: Runa sends it with replies in that mood. Tap a mood to choose or upload one.', 'ตั้งรูปให้แต่ละอารมณ์ Runa จะส่งรูปนั้นพร้อมคำตอบในอารมณ์นั้น แตะอารมณ์เพื่อเลือกหรืออัปโหลดรูป'],
+  ownMood: ['A mood of your own, e.g. sulky', 'อารมณ์ของคุณเอง เช่น งอน'],
+  moodSend: ['In Telegram, send the mood picture', 'ใน Telegram ส่งรูปตามอารมณ์'],
+  mm_change: ['When her mood changes', 'เมื่ออารมณ์เปลี่ยน'],
+  mm_always: ['With every reply', 'ทุกคำตอบ'],
+  mm_off: ['Never (app chat only)', 'ไม่ส่ง (แสดงแค่ในแชทของแอป)'],
+  pickFor: ['Picture for “{m}”', 'รูปสำหรับ “{m}”'],
+  uploadNew: ['Upload a photo', 'อัปโหลดรูป'],
+  removePicture: ['No picture', 'ไม่ใช้รูป'],
+  close: ['Close', 'ปิด'],
 };
 
 let current = 'en';
