@@ -173,6 +173,9 @@ const STRINGS = {
   chatPlaceholder: ['Message Runa…', 'พิมพ์ถึง Runa…'],
   addPhoto: ['Add a photo', 'เพิ่มรูป'],
   badPhoto: ["That photo couldn't be opened.", 'เปิดรูปนี้ไม่ได้'],
+  lostWaiting: ['The connection dropped. Getting the answer…', 'การเชื่อมต่อหลุด กำลังดึงคำตอบ…'],
+  notSent: ["Your message didn't get through. It's back in the box: send it again.", 'ข้อความส่งไม่ถึง ใส่กลับไว้ในช่องพิมพ์แล้ว ลองส่งอีกครั้ง'],
+  noAnswerYet: ['No answer yet. It will show here when you come back to this screen.', 'ยังไม่มีคำตอบ กลับมาที่หน้านี้อีกครั้งแล้วจะเห็นคำตอบ'],
   // Runa
   name: ['Name', 'ชื่อ'],
   characterSheet: ['Character sheet', 'โปรไฟล์ตัวละคร'],

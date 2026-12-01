@@ -156,10 +156,15 @@ function drawTabs(active) {
   ).join('');
 }
 
+/** What a screen does when you come back to the app instead of being redrawn (the chat: fetch new messages). */
+let onReturn = null;
+export const setOnReturn = (fn) => (onReturn = fn);
+
 let renderToken = 0;
 export async function render() {
   const name = routeName();
   const token = ++renderToken;
+  onReturn = null;
   document.body.dataset.view = name || 'today';
   drawTabs(name);
   const mod = await import(`/app/views/${VIEWS[name]}.js`);
@@ -187,9 +192,12 @@ document.addEventListener('click', (e) => {
 });
 window.addEventListener('popstate', () => void render());
 document.getElementById('refresh').addEventListener('click', () => void render());
-// Coming back to the app refreshes the screen's numbers, but never the chat (it would lose what you were typing).
+// Coming back to the app refreshes the screen's numbers. The chat isn't redrawn (it would lose what you were
+// typing): it only adds what was said meanwhile, e.g. in Telegram.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && me && routeName() !== 'chat') void render();
+  if (document.visibilityState !== 'visible' || !me) return;
+  if (onReturn) void onReturn();
+  else if (routeName() !== 'chat') void render();
 });
 
 function showSignIn() {

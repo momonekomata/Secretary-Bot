@@ -768,8 +768,13 @@ menu, or 🗑 delete it. **Scan email now** reads the last 14 days of receipts, 
 
 Every chart has a **Table** under it with the same numbers, and shows the value when you touch or focus a bar.
 
-**Chat** (💬 at the bottom right): talk to Runa in the app. It's the same conversation as in Telegram, so the history is
-there and she knows what you said on either side. 📷 sends photos (food, slips, labels), up to 4 at a time.
+**Chat** (💬 at the bottom right): talk to Runa in the app. It's the same conversation as in Telegram: she knows what
+you said on either side, and coming back to the app adds what was said in Telegram meanwhile. The app shows the
+conversation she remembers (the last 20 to 40 messages, or since `/new`); commands like `/water` and messages she sends
+on her own (reminders, briefings) stay in Telegram only. Telegram can't show messages you sent in the app, since a bot
+can't post as you. 📷 sends photos (food, slips, labels), up to 4 at a time. If the connection drops while she's
+answering (the phone switched apps, the Wi-Fi changed), the app fetches her answer once it's back. If the message never
+got through, it goes back in the box to send again.
 
 **Runa** (tap her picture at the top): her character sheet (add or remove items per section), pictures (describe a
 scene and tap **Draw**; every picture is kept in the gallery, ⭐ makes one her look, 🗑 deletes), the art style,

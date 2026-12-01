@@ -21,6 +21,30 @@ function bubble(role, text, pictures = [], photos = [], mood = null, galleryIds 
   return `<div class="msg ${role}">${body}</div>`;
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const newId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+
+/**
+ * After the request was lost on the way (phone in the background, network change), asks the bot for the reply by
+ * its id until it's written. The reply; null if the message never reached the bot; undefined if it's still not ready.
+ */
+async function collect(id) {
+  for (let i = 0; i < 80; i++) {
+    await sleep(i < 5 ? 2000 : 3000);
+    try {
+      const r = await api(`/chat/reply/${encodeURIComponent(id)}`);
+      if (!r.pending) return r;
+    } catch (e) {
+      if (e.status === 404) return null;
+      if (e.status) throw e; // the turn itself failed: show why
+    }
+  }
+  return undefined;
+}
+
+/** The same conversation, for comparing: who said what, in order. */
+const sig = (turns) => JSON.stringify(turns.map((h) => [h.role, h.text]));
+
 /** Shrinks a photo to at most `max` px (JPEG) before sending: smaller uploads, same reading for the AI. */
 export async function shrink(file, max = 1600) {
   const bmp = await createImageBitmap(file);
@@ -38,8 +62,9 @@ export async function shrink(file, max = 1600) {
  * history: earlier turns to show; photos: allow attaching photos. Returns { add }.
  */
 export function chatPanel(el, { first = null, history = [], photos = false, placeholder = '' } = {}) {
+  const drawHistory = (turns) => turns.map((h) => bubble(h.role === 'user' ? 'me' : 'bot', h.text, [], [], h.mood, h.pictures ?? [])).join('');
   el.innerHTML = `<div class="chat">
-      <div class="msgs" aria-live="polite">${history.map((h) => bubble(h.role === 'user' ? 'me' : 'bot', h.text, [], [], h.mood, h.pictures ?? [])).join('')}${first ? bubble('bot', first.text, first.pictures, [], first.mood) : ''}</div>
+      <div class="msgs" aria-live="polite">${drawHistory(history)}${first ? bubble('bot', first.text, first.pictures, [], first.mood) : ''}</div>
       <div class="attached" hidden></div>
       <form class="composer">
         ${photos ? `<label class="icon-btn" title="${esc(T('addPhoto'))}"><input type="file" accept="image/*" multiple hidden><span aria-hidden="true">📷</span><span class="sr">${esc(T('addPhoto'))}</span></label>` : ''}
@@ -52,8 +77,10 @@ export function chatPanel(el, { first = null, history = [], photos = false, plac
   const box = form.querySelector('textarea');
   const attached = el.querySelector('.attached');
   let pending = [];
-  const add = (role, text, pictures, shown, mood) => {
-    msgs.insertAdjacentHTML('beforeend', bubble(role, text, pictures, shown, mood));
+  let sending = 0;
+  let shown = sig(history);
+  const add = (role, text, pictures, photoUrls, mood) => {
+    msgs.insertAdjacentHTML('beforeend', bubble(role, text, pictures, photoUrls, mood));
     void loadImages(msgs);
     msgs.lastElementChild?.scrollIntoView({ block: 'end', behavior: 'smooth' });
   };
@@ -93,28 +120,60 @@ export function chatPanel(el, { first = null, history = [], photos = false, plac
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const text = box.value.trim();
-    const sending = pending;
-    if (!text && !sending.length) return;
+    const photosOut = pending;
+    if (!text && !photosOut.length) return;
     box.value = '';
     box.style.height = 'auto';
     pending = [];
     drawAttached();
-    add('me', text, [], sending.map((p) => p.url));
+    add('me', text, [], photosOut.map((p) => p.url));
+    const mine = msgs.lastElementChild;
     msgs.insertAdjacentHTML('beforeend', bubble('bot', '…'));
     const typing = msgs.lastElementChild;
     typing.classList.add('typing');
     void loadImages(msgs);
+    // Each message has an id, so its reply can be collected if the connection drops while Runa is answering.
+    const id = newId();
+    sending++;
     try {
-      const r = sending.length
-        ? await api('/chat/photo', { method: 'POST', body: { text, images: sending.map((p) => p.image) } })
-        : await api('/chat', { method: 'POST', body: { text } });
+      let r;
+      try {
+        r = photosOut.length
+          ? await api('/chat/photo', { method: 'POST', body: { id, text, images: photosOut.map((p) => p.image) } })
+          : await api('/chat', { method: 'POST', body: { id, text } });
+      } catch (err) {
+        if (err.status !== 0) throw err;
+        typing.querySelector('.bubble').textContent = T('lostWaiting');
+        r = await collect(id);
+        if (r === null) {
+          // It never arrived: give the message back.
+          typing.remove();
+          mine.remove();
+          box.value = text;
+          pending = photosOut;
+          drawAttached();
+          toast(T('notSent'));
+          return;
+        }
+        if (r === undefined) throw new Error(T('noAnswerYet'));
+      }
       typing.remove();
       add('bot', r.text, r.pictures, [], r.mood);
       haptic('success');
     } catch (err) {
       typing.remove();
       add('bot', err.message);
+    } finally {
+      sending--;
     }
   });
-  return { add };
+  /** Shows what was said meanwhile (e.g. in Telegram), keeping whatever is being typed. Not while a reply is on its way. */
+  const refresh = (turns) => {
+    if (sending || sig(turns) === shown) return;
+    shown = sig(turns);
+    msgs.innerHTML = drawHistory(turns);
+    void loadImages(msgs);
+    msgs.lastElementChild?.scrollIntoView({ block: 'end' });
+  };
+  return { add, refresh };
 }

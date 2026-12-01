@@ -15,6 +15,7 @@ import { resolveCity } from './tools';
 import { airQuality, describeCode, forecast } from './weather';
 import { fetchWaniKani } from './wanikani';
 import { HttpError, type Route, type WebUser } from './webapp';
+import { replyId, sharedReplies, type Replies } from './webreplies';
 
 /** What the API routes need from the rest of the bot. */
 export interface ApiDeps {
@@ -34,6 +35,8 @@ export interface ApiDeps {
   scanEmail?: (chatKey: string) => Promise<string>;
   /** A chat turn with the AI in the user's chat (the same history as Telegram); pictures it drew come back too. */
   chat?: (chatKey: string, text: string, forAi?: string, images?: { mediaType: string; data: string }[]) => Promise<ChatReply>;
+  /** Replies the app can collect by id if its request was lost (shared with the photo route). */
+  replies?: Replies;
 }
 
 export interface ChatReply {
@@ -189,6 +192,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
     };
   }
 
+  const replies = deps.replies ?? sharedReplies;
   const chat = async (user: WebUser, text: string, forAi?: string): Promise<ChatReply> => {
     if (!deps.chat) throw new HttpError(503, 'Chat is not available');
     return deps.chat(user.chatKey, text, forAi);
@@ -259,8 +263,14 @@ export function apiRoutes(deps: ApiDeps): Route[] {
         run: async ({ user, body }) => {
           const text = String(body.text ?? '').trim().slice(0, 4000);
           if (!text) throw new HttpError(400, 'Empty message');
-          return { json: await chat(user, text) };
+          return { json: await replies.keep(user.chatKey, replyId(body.id), () => chat(user, text)) };
         },
+      },
+      {
+        // The reply to a message whose request was lost on the way back (see webreplies.ts).
+        method: 'GET',
+        path: '/chat/reply/:id',
+        run: ({ user, params }) => ({ json: replies.get(user.chatKey, params.id) }),
       },
       {
         method: 'PUT',
