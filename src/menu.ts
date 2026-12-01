@@ -31,6 +31,7 @@ export const MENU: [string, string, string][] = [
   ['budget', 'Spending this month and budgets', 'รายจ่ายเดือนนี้และงบประมาณ'],
   ['food', "Today's food and calories", 'อาหารและแคลอรี่วันนี้'],
   ['fooddb', 'Your food database (barcodes, labels)', 'ฐานข้อมูลอาหารของคุณ (บาร์โค้ด ฉลาก)'],
+  ['water', 'Water: log a drink, see today', 'น้ำ: บันทึกการดื่ม ดูวันนี้'],
   ['fast', 'Intermittent fasting: timer, plan, streak', 'อดอาหารแบบ IF: จับเวลา แผน สถิติต่อเนื่อง'],
   ['bmi', 'BMI, BMR and calorie target', 'BMI, BMR และเป้าหมายแคลอรี่'],
   ['profile', 'Your body profile', 'ข้อมูลร่างกายของคุณ'],

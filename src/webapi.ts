@@ -2,6 +2,7 @@ import type { Config } from './config';
 import { summarize as fastingSummary } from './fasting';
 import type { Google } from './google';
 import type { HealthDb } from './healthdb';
+import { cleanPresets, DEFAULT_GOAL_ML, DEFAULT_PRESETS, MAX_ML } from './water';
 import { bodyNumbers, totals as foodTotals } from './health';
 import { lang } from './i18n';
 import { dueLessons, quizPrompt } from './lessons';
@@ -167,6 +168,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
             window: fs.plan?.windowStart ?? null,
           }
         : null,
+      water: waterView(chatKey, day),
       quiz: { due: due.length, topics: due.slice(0, 3).map((l) => ({ id: l.id, topic: l.topic })), total: lessons.length },
       money: { today: Math.round(todaySpent), month: Math.round(month.spent), budget: budget.monthly ?? null, label: p.label, any: txns.length > 0 },
       weather: w,
@@ -364,6 +366,72 @@ export function apiRoutes(deps: ApiDeps): Route[] {
     ];
   }
 
+  // --- Water: today's drinks against the goal, quick-add sizes, the last 14 days ---
+  function waterView(chatKey: string, day: string) {
+    const s = store.settings();
+    const drinks = store.water(chatKey, day);
+    return {
+      ml: drinks.reduce((n, w) => n + w.ml, 0),
+      goal: s.waterGoalMl ?? DEFAULT_GOAL_ML,
+      presets: s.waterPresets ?? DEFAULT_PRESETS,
+    };
+  }
+  function waterRoutes(): Route[] {
+    return [
+      {
+        method: 'GET',
+        path: '/water',
+        run: ({ user, query }) => {
+          const day = dayParam(query);
+          const all = store.water(user.chatKey);
+          const days: { day: string; ml: number }[] = [];
+          for (let i = 13; i >= 0; i--) {
+            const d = localClock(new Date(Date.parse(`${day}T12:00:00Z`) - i * 864e5), 'UTC').day;
+            days.push({ day: d, ml: all.filter((w) => w.day === d).reduce((n, w) => n + w.ml, 0) });
+          }
+          return { json: { day, ...waterView(user.chatKey, day), drinks: store.water(user.chatKey, day).map((w) => ({ id: w.id, ts: w.ts, ml: w.ml, label: w.label ?? null })), days } };
+        },
+      },
+      {
+        method: 'POST',
+        path: '/water',
+        run: ({ user, body }) => {
+          const ml = Math.round(Number(body.ml));
+          if (!(ml > 0 && ml <= MAX_ML)) throw new HttpError(400, `Between 1 and ${MAX_ML} ml`);
+          const at = now();
+          const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 30) : undefined;
+          const w = store.addWater(user.chatKey, { ts: at.toISOString(), day: localClock(at, tz).day, ml, ...(label ? { label } : {}) });
+          return { status: 201, json: { id: w.id, ...waterView(user.chatKey, w.day) } };
+        },
+      },
+      {
+        method: 'DELETE',
+        path: '/water/:id',
+        run: ({ user, params }) => {
+          if (!store.removeWater(user.chatKey, Number(params.id))) throw new HttpError(404, 'No such drink');
+          return { json: { ok: true } };
+        },
+      },
+      {
+        method: 'PUT',
+        path: '/water/settings',
+        run: ({ body }) => {
+          if (body.goalMl !== undefined) {
+            const g = Math.round(Number(body.goalMl));
+            if (!(g >= 500 && g <= 6000)) throw new HttpError(400, 'Goal between 500 and 6000 ml');
+            store.updateSettings({ waterGoalMl: g });
+          }
+          if (body.presets !== undefined) {
+            const p = cleanPresets(body.presets);
+            if (!p) throw new HttpError(400, 'Each size needs a name and 1–3000 ml');
+            store.updateSettings({ waterPresets: p.length ? p : undefined });
+          }
+          return { json: waterView('', localClock(now(), tz).day) };
+        },
+      },
+    ];
+  }
+
   // --- Health: food diary, food database, body, weight, fasting, watch data ---
   const dayParam = (q: URLSearchParams) => {
     const d = q.get('day') ?? '';
@@ -554,6 +622,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
     ...learnRoutes(),
     ...planRoutes(),
     ...healthRoutes(),
+    ...waterRoutes(),
     ...moneyRoutes(),
   ];
 }

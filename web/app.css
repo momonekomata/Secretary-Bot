@@ -973,3 +973,30 @@ pre.status {
   max-height: 100%;
   border-radius: 12px;
 }
+
+.water-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.water-buttons .btn {
+  min-height: 36px;
+  padding: 0 12px;
+  font-weight: 500;
+}
+.presets .preset {
+  gap: 6px;
+  margin-bottom: 6px;
+  flex-wrap: nowrap;
+}
+.presets input {
+  font: inherit;
+  color: var(--ink);
+  background: var(--page);
+  border: 0;
+  box-shadow: 0 0 0 1px var(--ring);
+  border-radius: 10px;
+  padding: 8px 10px;
+  min-width: 0;
+}

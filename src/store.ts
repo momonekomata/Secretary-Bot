@@ -4,6 +4,7 @@ import type { Effort } from './config';
 import type { ReviewSession } from './review';
 import type { Character } from './character';
 import type { Lesson } from './lessons';
+import type { WaterEntry, WaterPreset } from './water';
 import type { Repeat } from './time';
 import type { FastingData, FastingPlan, FastMark } from './fasting';
 
@@ -158,6 +159,9 @@ export interface Settings {
   character?: Character;
   /** Default art style for pictures of the character (/draw style). */
   pictureStyle?: string;
+  /** Daily water goal (ml) and quick-add sizes. */
+  waterGoalMl?: number;
+  waterPresets?: WaterPreset[];
   /** Daily quiz time on lessons due ("HH:MM"), set with /quiz daily; unset = no daily quiz. */
   quizTime?: string;
   /** Gemini prebuilt voice for spoken replies, and how to speak. */
@@ -209,6 +213,8 @@ interface Data {
   nextId: number;
   /** Hermes tasks still running. */
   hermesRuns: HermesRun[];
+  /** Water drunk, per chat. */
+  water: Record<string, WaterEntry[]>;
   /** Signed-in web app devices (only a hash of each session id is kept). */
   webSessions: WebSession[];
   history: Record<string, Turn[]>;
@@ -245,6 +251,7 @@ const empty = (): Data => ({
   nextId: 1,
   hermesRuns: [],
   webSessions: [],
+  water: {},
   history: {},
   memories: {},
   lessons: {},
@@ -299,6 +306,30 @@ export class Store {
   }
 
   // --- Hermes tasks still running ---
+
+  // --- water ---
+
+  water(chatKey: string, day?: string): WaterEntry[] {
+    const all = this.data.water[chatKey] ?? [];
+    return day ? all.filter((w) => w.day === day) : all;
+  }
+
+  addWater(chatKey: string, entry: Omit<WaterEntry, 'id'>): WaterEntry {
+    const w = { ...entry, id: this.data.nextId++ };
+    // Keep about a year of drinks.
+    this.data.water[chatKey] = [...this.water(chatKey), w].slice(-5000);
+    this.save();
+    return w;
+  }
+
+  removeWater(chatKey: string, id: number): WaterEntry | null {
+    const w = this.water(chatKey).find((x) => x.id === id) ?? null;
+    if (w) {
+      this.data.water[chatKey] = this.water(chatKey).filter((x) => x.id !== id);
+      this.save();
+    }
+    return w;
+  }
 
   // --- web app sessions ---
 

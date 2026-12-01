@@ -122,6 +122,7 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | `/food` | Today's food and calories (`/food yesterday`, `/food 2026-11-01`) |
 | `/fooddb` | Your personal food database (barcodes, labels, your corrections); `/fooddb <words>` searches, `/fooddb remove <#>` |
 | `/food remove <id>` | Delete a food entry |
+| `/water [amount]` | Water today with quick-add buttons; `/water 2 glasses`, `/water undo`, `/water goal 2500` |
 | `/bmi` | BMI, BMR, daily burn and calorie target |
 | `/profile` | Your body profile (and how to change it) |
 | `/weight 65.5` | Log today's weight; `/weight` alone shows recent weights |
@@ -365,6 +366,17 @@ The bot measures your fasts from the food diary, so logging what you eat is all 
 - Only logged meals count: a meal you forget to log makes a fast look longer than it was.
 
 ---
+
+
+### Water
+- Tell Runa: "I drank a bottle of water", "2 glasses", "500 ml". Plain water and unsweetened drinks count; sweet drinks go to
+  the food diary.
+- `/water` shows today against your goal with a button for each of your sizes; `/water 330 ml`, `/water 2 glasses`,
+  `/water undo` (removes the last one) and `/water goal 2500` work too.
+- Your sizes start as glass 250 ml, bottle 600 ml, mug 350 ml and big bottle 1.5 L. Change them (name, amount, an emoji)
+  and the daily goal (default 2 L) in the app: Health → "Goal and quick-add sizes".
+- In the app, Today has the water card with a quick-add button per size and an "other amount" box; Health lists the
+  day's drinks (🗑 to delete) and the last 14 days against the goal. Water is in `/export` as water.csv.
 
 ## 11. Samsung watch and health history
 

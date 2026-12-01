@@ -114,6 +114,16 @@ export function buildExport(store: Store, db: HealthDb, chatKey: string, timeZon
     },
     { name: 'weight.csv', data: csv(['date', 'kg'], weights.map((w) => [w.day, w.kg])) },
     {
+      name: 'water.csv',
+      data: csv(
+        ['date', 'time', 'ml', 'size'],
+        store.water(chatKey).map((w) => {
+          const c = clock(w.ts);
+          return [w.day, `${String(c.hour).padStart(2, '0')}:${String(c.minute).padStart(2, '0')}`, w.ml, w.label ?? ''];
+        }),
+      ),
+    },
+    {
       name: 'health_daily.csv',
       data: csv(
         [
@@ -193,13 +203,13 @@ export function buildExport(store: Store, db: HealthDb, chatKey: string, timeZon
       `💾 Your data as of ${formatTime(now, timeZone)}:\n` +
         `• food_diary.csv: ${food.length} entries\n• food_database.csv: ${foodDb.length} foods\n• weight.csv: ${weights.length} weigh-ins\n• money.csv: ${money.length} transactions\n` +
         `• health_daily.csv: ${days.length} days (sleep, steps, calories, heart rate, weight…)\n` +
-        `• workouts.csv, samsung_food_log.csv, memories.csv (${memories.length}), fasting.csv (${fasts.length} fasts), ai_usage.csv\n` +
+        `• water.csv (${store.water(chatKey).length} drinks), workouts.csv, samsung_food_log.csv, memories.csv (${memories.length}), fasting.csv (${fasts.length} fasts), ai_usage.csv\n` +
         '• profile_and_settings.json: body profile, budget, personality, preferences, to-dos, reminders\n' +
         'CSV files open in Excel, Google Sheets or Numbers.',
       `💾 ข้อมูลของคุณ ณ ${formatTime(now, timeZone)}:\n` +
         `• food_diary.csv: ${food.length} รายการ\n• food_database.csv: อาหาร ${foodDb.length} รายการ\n• weight.csv: ชั่งน้ำหนัก ${weights.length} ครั้ง\n• money.csv: ${money.length} รายการ\n` +
         `• health_daily.csv: ${days.length} วัน (การนอน ก้าวเดิน แคลอรี่ อัตราการเต้นของหัวใจ น้ำหนัก…)\n` +
-        `• workouts.csv, samsung_food_log.csv, memories.csv (${memories.length}), fasting.csv (${fasts.length} ครั้ง), ai_usage.csv\n` +
+        `• water.csv (${store.water(chatKey).length} drinks), workouts.csv, samsung_food_log.csv, memories.csv (${memories.length}), fasting.csv (${fasts.length} ครั้ง), ai_usage.csv\n` +
         '• profile_and_settings.json: ข้อมูลร่างกาย งบประมาณ บุคลิก สิ่งที่ตั้งค่าไว้ สิ่งที่ต้องทำ และการเตือน\n' +
         'ไฟล์ CSV เปิดได้ใน Excel, Google Sheets หรือ Numbers',
     ),

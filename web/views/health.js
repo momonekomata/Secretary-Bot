@@ -2,6 +2,7 @@
 import { api, esc, fmtDate, fmtTime, meter, num, toast } from '../app.js';
 import { columns, line, meterList, showTick, stacked } from '../charts.js';
 import { T } from '../i18n.js';
+import { bindWater, fmtMl, waterCard } from '../water.js';
 
 const MEALS = ['breakfast', 'lunch', 'dinner', 'snack'];
 const MEAL_ICON = { breakfast: '🍳', lunch: '🍜', dinner: '🍲', snack: '🍪' };
@@ -30,6 +31,56 @@ function foodCard(d) {
     ${target && f.kcal > target ? `<span class="status" style="color:var(--critical)">▲ ${esc(T('over', { n: num(f.kcal - target) }))}</span>` : ''}
     <p class="muted small" style="margin:4px 0 0">${esc(T('macros', { p: f.protein, c: f.carbs, f: f.fat }))}</p>
     ${rows || `<p class="empty" style="margin-top:10px">${esc(T('nothingEatenDay'))}</p>`}</section>`;
+}
+
+/** Water: today's card (quick add) on today's page, the day's drinks (delete), 14 days against the goal, and the sizes. */
+function waterSection(w, isToday) {
+  const drinks = w.drinks.map((x) => `<li><span class="time">${esc(fmtTime(x.ts))}</span><span class="grow">${esc(x.label ?? '')}</span><span class="time">${esc(fmtMl(x.ml))}</span><button class="icon-del" type="button" data-delwater="${x.id}" aria-label="${esc(T('delete'))}">🗑</button></li>`).join('');
+  const sizes = w.presets
+    .map((p, i) => `<div class="row preset" data-i="${i}"><input name="icon" value="${esc(p.icon ?? '')}" maxlength="4" aria-label="${esc(T('icon'))}" style="width:52px;flex:none"><input name="label" value="${esc(p.label)}" maxlength="30" aria-label="${esc(T('sizeName'))}" style="flex:2"><input name="ml" type="number" min="1" max="3000" value="${p.ml}" aria-label="ml" style="flex:1;min-width:80px"><button class="icon-del" type="button" data-rmpreset="${i}" aria-label="${esc(T('delete'))}">✕</button></div>`)
+    .join('');
+  return `${isToday ? waterCard(w) : `<section class="card"><h2>💧 ${esc(T('water'))}</h2><div class="value">${esc(fmtMl(w.ml))} <small>${esc(T('ofGoal', { n: fmtMl(w.goal) }))}</small></div>${meter(Math.min(w.ml, w.goal), w.goal, T('water'))}</section>`}
+    <section class="card"><h2>💧 ${esc(T('waterDay'))}</h2>${drinks ? `<ul class="list">${drinks}</ul>` : `<p class="empty">${esc(T('noDrinks'))}</p>`}
+      <p class="small muted" style="margin:12px 0 4px">${esc(T('water14'))}</p><div id="water-chart"></div>
+      <details id="water-sizes" style="margin-top:10px"><summary class="small"><strong>${esc(T('waterSizes'))}</strong></summary>
+        <form id="water-settings" style="margin-top:8px"><label class="field">${esc(T('dailyGoal'))}<input name="goal" type="number" min="500" max="6000" step="50" value="${w.goal}"></label>
+          <div id="presets" class="presets">${sizes}</div>
+          <div class="row" style="margin-top:8px"><button class="btn ghost" type="button" id="addpreset">＋ ${esc(T('addSize'))}</button><button class="btn" type="submit">${esc(T('save'))}</button></div></form></details></section>`;
+}
+
+function bindWaterSection(el, w, redraw) {
+  bindWater(el, redraw);
+  const n = w.days.length;
+  columns(
+    el.querySelector('#water-chart'),
+    w.days.map((x, i) => ({ label: dayLabel(x.day), tick: showTick(i, n, 3) ? dayLabel(x.day, { day: 'numeric' }) : '', value: x.ml, valueText: fmtMl(x.ml) })),
+    { name: T('water'), xName: T('date'), target: w.goal, targetLabel: fmtMl(w.goal), height: 130 },
+  );
+  el.querySelectorAll('[data-delwater]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      await api(`/water/${b.dataset.delwater}`, { method: 'DELETE' });
+      toast(T('deleted'));
+      redraw();
+    }),
+  );
+  const presets = el.querySelector('#presets');
+  el.querySelector('#addpreset').addEventListener('click', () => {
+    presets.insertAdjacentHTML('beforeend', `<div class="row preset"><input name="icon" value="💧" maxlength="4" style="width:52px;flex:none" aria-label="${esc(T('icon'))}"><input name="label" maxlength="30" placeholder="${esc(T('sizeName'))}" style="flex:2" aria-label="${esc(T('sizeName'))}"><input name="ml" type="number" min="1" max="3000" placeholder="ml" style="flex:1;min-width:80px" aria-label="ml"><button class="icon-del" type="button" data-rmpreset aria-label="${esc(T('delete'))}">✕</button></div>`);
+  });
+  presets.addEventListener('click', (e) => e.target.closest('[data-rmpreset]')?.closest('.preset').remove());
+  el.querySelector('#water-settings').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const list = [...presets.querySelectorAll('.preset')]
+      .map((r) => ({ icon: r.querySelector('[name=icon]').value, label: r.querySelector('[name=label]').value, ml: Number(r.querySelector('[name=ml]').value) }))
+      .filter((p) => p.label.trim() && p.ml > 0);
+    try {
+      await api('/water/settings', { method: 'PUT', body: { goalMl: Number(e.target.goal.value), presets: list } });
+      toast(T('saved'));
+      redraw();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
 }
 
 function bodyCard(d) {
@@ -89,9 +140,11 @@ async function loadFoodDb(el, q = '') {
 
 export async function render(el, _ctx, day = '') {
   const d = await api(`/health${day ? `?day=${day}` : ''}`);
-  el.innerHTML = `<h1>${esc(T('health'))}</h1>${foodCard(d)}${fastingCard(d.fasting)}${bodyCard(d)}${watchCard(d.watch)}${foodDbCard(d.foodDbCount)}`;
+  const w = await api(`/water${day ? `?day=${day}` : ''}`);
+  el.innerHTML = `<h1>${esc(T('health'))}</h1>${foodCard(d)}<div id="water">${waterSection(w, d.day === d.today)}</div>${fastingCard(d.fasting)}${bodyCard(d)}${watchCard(d.watch)}${foodDbCard(d.foodDbCount)}`;
 
   el.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => render(el, _ctx, b.dataset.day)));
+  bindWaterSection(el, w, () => render(el, _ctx, d.day));
   el.querySelectorAll('[data-del-food]').forEach((b) =>
     b.addEventListener('click', async () => {
       if (!confirm(T('confirmDelete'))) return;

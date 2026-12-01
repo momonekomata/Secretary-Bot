@@ -2,6 +2,7 @@
 // status colour with an icon and a label), stat tiles, and the reminders checklist with working Done buttons.
 import { api, baht, esc, fmtDate, fmtTime, haptic, meter, num, toast } from '../app.js';
 import { T } from '../i18n.js';
+import { bindWater, waterCard } from '../water.js';
 
 function greeting(hour) {
   if (hour >= 5 && hour < 12) return T('goodMorning');
@@ -117,9 +118,11 @@ export async function render(el) {
   document.getElementById('subtitle').textContent = fmtDate(d.now);
   el.innerHTML = `<h1 style="margin-bottom:12px">${esc(greeting(d.hour))} 🐾</h1>
     ${remindersCard(d.reminders)}
+    ${waterCard(d.water, { link: true })}
     <div class="grid">${foodCard(d.food)}${fastingCard(d.fasting)}${moneyCard(d.money)}${learnCard(d.quiz, d.wanikani)}</div>
     ${weatherCard(d.weather)}${calendarCard(d.calendar)}`;
 
+  bindWater(el);
   el.querySelectorAll('[data-done]').forEach((btn) =>
     btn.addEventListener('click', async () => {
       btn.disabled = true;

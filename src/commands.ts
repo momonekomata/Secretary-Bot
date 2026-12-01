@@ -17,6 +17,7 @@ import { formatDay as formatWatchDay } from './healthsync';
 import { buildExport } from './export';
 import { formatHealthConnectReport, importHealthConnect } from './healthconnect';
 import { formatReminders, markDone } from './reminders';
+import { DEFAULT_GOAL_ML, DEFAULT_PRESETS, fmtMl, MAX_ML, parseAmount, waterSummary } from './water';
 import { editCharacter, findSection, formatCharacter, type CharacterEdit } from './character';
 import type { Picture } from './pictures';
 import type { WebApp } from './webapp';
@@ -139,8 +140,8 @@ export function helpText(): string {
       '🇯🇵 ภาษาญี่ปุ่น: /review (ทำรีวิว WaniKani ที่นี่เลย), /kanji, /word (คันจิและคำศัพท์ประจำวัน ส่งทุกวันตอน 12:00 และนับเป็นรีวิวเมื่อถึงกำหนด), /jlpt N4, /lessons (บทเรียนที่ฉันสอน), /quiz (ทดสอบบทเรียนเก่า; /quiz daily 20:00)',
     ),
     t(
-      '🍽️ Health: tell me or send a photo of what you ate; /food, /bmi, /profile, /weight 65.5, /health (watch data), /healthimport (Samsung Health export from Drive), /healthconnect (Health Connect export on the NAS), /fast (intermittent fasting: timer, plan, streak)',
-      '🍽️ สุขภาพ: บอกหรือส่งรูปอาหารที่กินมาได้เลย; /food, /bmi, /profile, /weight 65.5, /health (ข้อมูลนาฬิกา), /healthimport (นำเข้าข้อมูล Samsung Health จาก Drive), /healthconnect (ข้อมูล Health Connect บน NAS), /fast (อดอาหารแบบ IF: จับเวลา แผน สถิติต่อเนื่อง)',
+      '🍽️ Health: tell me or send a photo of what you ate; /food, /water, /bmi, /profile, /weight 65.5, /health (watch data), /healthimport (Samsung Health export from Drive), /healthconnect (Health Connect export on the NAS), /fast (intermittent fasting: timer, plan, streak)',
+      '🍽️ สุขภาพ: บอกหรือส่งรูปอาหารที่กินมาได้เลย; /food, /water, /bmi, /profile, /weight 65.5, /health (ข้อมูลนาฬิกา), /healthimport (นำเข้าข้อมูล Samsung Health จาก Drive), /healthconnect (ข้อมูล Health Connect บน NAS), /fast (อดอาหารแบบ IF: จับเวลา แผน สถิติต่อเนื่อง)',
     ),
     t('🎬 Roleplay: /roleplay (scenes, stories, Japanese conversation practice), /roleplay end', '🎬 บทบาทสมมติ: /roleplay (ฉาก เรื่องราว ฝึกสนทนาภาษาญี่ปุ่น), /roleplay end'),
     t('🌦️ Weather: /weather, /forecast (7 days), /weekend', '🌦️ อากาศ: /weather, /forecast (7 วัน), /weekend'),
@@ -1034,6 +1035,44 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
         const day = sub === 'yesterday' ? localDay(new Date(now.getTime() - 864e5), cfg.timezone) : /^\d{4}-\d{2}-\d{2}$/.test(sub ?? '') ? sub : today;
         const nums = bodyNumbers(store.body(chatKey), Number(day.slice(0, 4)));
         return { text: formatFoodDay(store.food(chatKey, day), 'missing' in nums ? null : nums.target, day === today ? t('Today', 'วันนี้') : day) };
+      }
+      case '/water': {
+        const presets = store.settings().waterPresets ?? DEFAULT_PRESETS;
+        const day = localDay(now, cfg.timezone);
+        const view = (prefix = '') => {
+          const buttons: Button[][] = [];
+          for (let i = 0; i < presets.length; i += 2) {
+            buttons.push(presets.slice(i, i + 2).map((p) => ({ label: `${p.icon ?? '💧'} ${p.label} ${p.ml} ml`, command: `/water ${p.label}` })));
+          }
+          buttons.push([{ label: t('↩️ Undo last', '↩️ ยกเลิกครั้งล่าสุด'), command: '/water undo' }]);
+          return {
+            text:
+              prefix +
+              waterSummary(store.water(chatKey, day), store.settings().waterGoalMl ?? DEFAULT_GOAL_ML) +
+              t('\nTap a size, or /water 330 ml, /water 2 glasses, /water goal 2500.', '\nแตะขนาด หรือ /water 330 ml, /water 2 glasses, /water goal 2500'),
+            buttons,
+          };
+        };
+        const a = arg.trim().toLowerCase();
+        if (!a) return view();
+        if (a === 'undo') {
+          const last = store.water(chatKey, day).at(-1);
+          if (!last) return view(t('Nothing to undo today.\n', 'วันนี้ไม่มีอะไรให้ยกเลิก\n'));
+          store.removeWater(chatKey, last.id);
+          return view(t(`↩️ Removed ${last.ml} ml.\n`, `↩️ ลบ ${last.ml} ml แล้ว\n`));
+        }
+        const g = /^goal\s+(.+)$/.exec(a);
+        if (g) {
+          const amt = parseAmount(g[1], []);
+          if (!amt || amt.ml < 500 || amt.ml > 6000) return { text: t('Set a goal between 500 ml and 6 L, e.g. /water goal 2500', 'ตั้งเป้าระหว่าง 500 ml ถึง 6 ลิตร เช่น /water goal 2500') };
+          store.updateSettings({ waterGoalMl: amt.ml });
+          return view(t(`🎯 Daily goal: ${fmtMl(amt.ml)}.\n`, `🎯 เป้าต่อวัน: ${fmtMl(amt.ml)}\n`));
+        }
+        const amt = parseAmount(a, presets);
+        if (!amt) return view(t(`"${arg}" isn't an amount.\n`, `"${arg}" ไม่ใช่ปริมาณ\n`));
+        if (amt.ml > MAX_ML) return view(t(`${amt.ml} ml at once? Check the amount.\n`, `${amt.ml} ml ในครั้งเดียว? ตรวจปริมาณอีกครั้ง\n`));
+        store.addWater(chatKey, { ts: now.toISOString(), day, ml: amt.ml, ...(amt.label ? { label: amt.label } : {}) });
+        return view(t(`✅ +${amt.ml} ml\n`, `✅ +${amt.ml} ml\n`));
       }
       case '/fast':
       case '/fasting':
