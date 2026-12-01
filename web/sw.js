@@ -1,7 +1,7 @@
 // Runa's service worker: the app works offline with what it last saw.
 // Network first for everything (so updates show at once), the cache only when the network fails.
 // API calls that change something are never cached.
-const CACHE = 'runa-v6';
+const CACHE = 'runa-v7';
 const SHELL = ['/app/', '/app/app.css', '/app/app.js', '/app/i18n.js', '/app/views/today.js', '/app/views/learn.js', '/app/views/plan.js', '/app/chat.js', '/app/charts.js', '/app/water.js', '/app/views/health.js', '/app/views/money.js', '/app/views/chat.js', '/app/views/runa.js', '/app/views/settings.js', '/app/manifest.webmanifest', '/app/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -23,7 +23,7 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || url.origin !== location.origin || !url.pathname.startsWith('/app/')) return;
   if (url.pathname === '/app/login') return; // one-time sign-in links: never cached
   e.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res.ok && res.type === 'basic') {
           const copy = res.clone();

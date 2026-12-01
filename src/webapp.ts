@@ -240,7 +240,7 @@ export class WebApp {
       if (path === '/app') return this.redirect(res, '/app/'), true;
       if (path === '/app/login') return this.login(req, res, url), true;
       if (path.startsWith('/app/api/')) return await this.api(req, res, url), true;
-      this.file(res, path.slice('/app/'.length) || 'index.html');
+      this.file(req, res, path.slice('/app/'.length) || 'index.html');
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 500;
       if (status === 500) this.opts.log?.('Web app error:', e);
@@ -314,7 +314,11 @@ export class WebApp {
     throw new HttpError(404, 'Not found');
   }
 
-  private file(res: ServerResponse, rel: string) {
+  /**
+   * Serves a page or asset. Every file is revalidated on each load (no-cache + ETag): an unchanged file costs a 304,
+   * and a new version of the app shows up the next time it opens, instead of a day later.
+   */
+  private file(req: IncomingMessage, res: ServerResponse, rel: string) {
     const full = normalize(join(this.webDir, rel));
     const inside = full.startsWith(normalize(this.webDir) + sep);
     // Unknown paths inside the app open the app (it routes itself); missing files with an extension are 404.
@@ -324,17 +328,19 @@ export class WebApp {
       return;
     }
     const ext = extname(target);
-    const fresh = ext === '.html' || target.endsWith('sw.js') || ext === '.webmanifest';
-    res
-      .writeHead(
-        200,
-        this.headers({
-          'Content-Type': TYPES[ext] ?? 'application/octet-stream',
-          'Cache-Control': fresh ? 'no-cache' : 'public, max-age=86400',
-          ...(target.endsWith('sw.js') ? { 'Service-Worker-Allowed': '/app/' } : {}),
-        }),
-      )
-      .end(readFileSync(target));
+    const data = readFileSync(target);
+    const etag = `"${createHash('sha1').update(data).digest('base64url')}"`;
+    const head = this.headers({
+      'Content-Type': TYPES[ext] ?? 'application/octet-stream',
+      'Cache-Control': 'no-cache',
+      ETag: etag,
+      ...(target.endsWith('sw.js') ? { 'Service-Worker-Allowed': '/app/' } : {}),
+    });
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, head).end();
+      return;
+    }
+    res.writeHead(200, head).end(data);
   }
 }
 
