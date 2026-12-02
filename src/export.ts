@@ -187,7 +187,7 @@ export function buildExport(store: Store, db: HealthDb, chatKey: string, timeZon
       name: 'profile_and_settings.json',
       data: Buffer.from(
         JSON.stringify(
-          { exportedAt: now.toISOString(), timeZone, bodyProfile: store.body(chatKey), budget: store.budget(chatKey), settings: store.settings(), todos: store.todos(chatKey), reminders: store.reminders(chatKey), fastingPlan: fasting.plan ?? null, healthImports: db.imports() },
+          { exportedAt: now.toISOString(), timeZone, bodyProfile: store.body(chatKey), budget: store.budget(chatKey), settings: { ...store.settings(), pdfSecrets: undefined }, todos: store.todos(chatKey), reminders: store.reminders(chatKey), fastingPlan: fasting.plan ?? null, healthImports: db.imports() },
           null,
           2,
         ),

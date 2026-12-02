@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { forgetLocked, hasQpdf, learnedFormats, maskPassword, parseBirthDate, takeLocked, unlockPdf, type PdfSecrets } from './pdfunlock';
 import { findVoice, TTS_VOICES, voiceName } from './audio';
 import { join } from 'node:path';
 import { BudgetExceeded, type Agent } from './agent';
@@ -22,7 +23,7 @@ import { editCharacter, findSection, formatCharacter, type CharacterEdit } from 
 import type { Picture } from './pictures';
 import type { WebApp } from './webapp';
 import { dueLessons, findLessons, formatLessons, quizPrompt, today as lessonDay } from './lessons';
-import { UserFacingError } from './documents';
+import { FILE_ASK, UserFacingError } from './documents';
 import { foodLine } from './fooddb';
 import { cleanLoan, findLoan, loanLine, loanStatus, setLoan } from './loans';
 import { baht, billLine, budgetAlerts, cardBalances, cleanCardInfo, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, report, scanEmail, scanSummary, txnLine } from './money';
@@ -122,7 +123,7 @@ export interface CommandContext {
 }
 
 /** Commands that call an AI or an outside API: channels show "typing…" while they run. */
-export const SLOW_COMMANDS = new Set(['/review', '/health', '/healthimport', '/kanji', '/word', '/forecast', '/roleplay', '/news', '/brief', '/weather', '/weekend', '/status', '/calendar', '/inbox', '/mail', '/drive', '/gtask', '/gdone', '/setcity', '/places', '/say', '/budget', '/money', '/voices', '/voicestyle', '/style', '/healthconnect', '/draw', '/picture', '/quiz', '/hermes']);
+export const SLOW_COMMANDS = new Set(['/review', '/health', '/healthimport', '/kanji', '/word', '/forecast', '/roleplay', '/news', '/brief', '/weather', '/weekend', '/status', '/calendar', '/inbox', '/mail', '/drive', '/gtask', '/gdone', '/setcity', '/places', '/say', '/budget', '/money', '/voices', '/voicestyle', '/style', '/healthconnect', '/draw', '/picture', '/quiz', '/hermes', '/pdfpass']);
 
 /** The /help text, in the current language. */
 export function helpText(): string {
@@ -529,6 +530,8 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
         if (kind === 'warnUsd') return set({ warnUsd: amount }, t(`${name} warning: ${usd(amount)} a day.`, `${name} เตือนที่ ${usd(amount)} ต่อวัน`));
         return set({ capUsd: amount }, t(`${name} cap: ${usd(amount)} a day.`, `${name} จำกัดที่ ${usd(amount)} ต่อวัน`));
       }
+      case '/pdfpass':
+        return pdfpassCommand(ctx, arg);
       case '/export': {
         const exp = buildExport(store, agent.health.db, chatKey, cfg.timezone, now);
         // Also keep a copy on the NAS (data/backups), for chats that can't receive files directly.
@@ -1424,5 +1427,80 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
   } catch (e) {
     if (e instanceof BudgetExceeded) return { text: e.message };
     throw e;
+  }
+}
+
+/** /pdfpass: the birth date and passwords that open locked PDFs (bank statements). Kept on the NAS, never sent to the AI. */
+async function pdfpassCommand(ctx: CommandContext, arg: string): Promise<CommandReply> {
+  const { store, chatKey } = ctx;
+  const secrets = store.settings().pdfSecrets ?? {};
+  const save = (s: PdfSecrets) => store.updateSettings({ pdfSecrets: s });
+  const [sub = '', ...rest] = arg.split(/\s+/).filter(Boolean);
+  const word = sub.toLowerCase();
+  const usage = t(
+    'Usage: /pdfpass birthday YYYY-MM-DD · /pdfpass add <password> <bank> · /pdfpass remove <bank> · /pdfpass forget birthday',
+    'วิธีใช้: /pdfpass birthday YYYY-MM-DD · /pdfpass add <รหัส> <ธนาคาร> · /pdfpass remove <ธนาคาร> · /pdfpass forget birthday',
+  );
+  const tidy = t('\nThe password stays on your NAS and never goes to the AI. You can delete your message from this chat.', '\nรหัสผ่านเก็บไว้ใน NAS เท่านั้น ไม่ส่งให้ AI ลบข้อความของคุณออกจากแชทนี้ได้เลย');
+  // A locked file waiting for this password: open it now and answer it.
+  const retry = async (): Promise<string> => {
+    const w = takeLocked(chatKey);
+    if (!w) return '';
+    const u = await unlockPdf(store, w.name, w.data);
+    if (!u) return t(`\n🔒 ${w.name} still doesn't open with it.`, `\n🔒 ยังเปิด ${w.name} ไม่ได้`);
+    forgetLocked(chatKey);
+    const reply = await ctx.agent.reply({
+      chatKey,
+      text: w.ask || FILE_ASK,
+      documents: [{ name: w.name, mediaType: 'application/pdf', data: u.data.toString('base64') }],
+      fileNames: [w.name],
+    });
+    return `\n\n${t(`🔓 Opened ${w.name} with ${u.label}.`, `🔓 เปิด ${w.name} ด้วย${u.label}`)}\n\n${reply}`;
+  };
+  switch (word) {
+    case '':
+    case 'list': {
+      const lines = [t('🔒 PDF passwords (for locked bank statements)', '🔒 รหัสผ่าน PDF (สำหรับใบแจ้งยอดที่ล็อกไว้)')];
+      lines.push(secrets.birthDate ? t('• Birth date: saved (tried every way banks write it)', '• วันเกิด: บันทึกแล้ว (ลองทุกรูปแบบที่ธนาคารใช้)') : t('• Birth date: not saved', '• วันเกิด: ยังไม่ได้บันทึก'));
+      for (const p of secrets.passwords ?? []) lines.push(`• ${p.label}: ${maskPassword(p.value)}`);
+      const learned = learnedFormats(secrets);
+      if (learned.length) lines.push('', t('Opened before:', 'เคยเปิดได้:'), ...learned.map((l) => `• ${l.sender}… → ${l.label}`));
+      if (!hasQpdf()) lines.push('', t('⚠️ qpdf is not installed here, so locked PDFs can\'t be opened (it is in the Docker image).', '⚠️ เครื่องนี้ไม่มี qpdf จึงเปิด PDF ที่ล็อกไม่ได้ (มีใน Docker image)'));
+      return { text: [...lines, '', usage].join('\n') };
+    }
+    case 'birthday':
+    case 'birthdate':
+    case 'วันเกิด': {
+      const date = parseBirthDate(rest[0] ?? '');
+      if (!date) return { text: t('Give the date as YYYY-MM-DD, e.g. /pdfpass birthday 1990-05-17 (a Buddhist year like 2533 works too).', 'ใส่วันที่แบบ YYYY-MM-DD เช่น /pdfpass birthday 1990-05-17 (ปี พ.ศ. เช่น 2533 ก็ได้)') };
+      // A new date makes the learned ways stale.
+      save({ ...secrets, birthDate: date, formats: Object.fromEntries(Object.entries(secrets.formats ?? {}).filter(([, id]) => !id.startsWith('birth:'))) });
+      return { text: t('✅ Birth date saved for opening bank statements.', '✅ บันทึกวันเกิดสำหรับเปิดใบแจ้งยอดแล้ว') + tidy + (await retry()) };
+    }
+    case 'add': {
+      const [value, ...label] = rest;
+      if (!value) return { text: usage };
+      const name = label.join(' ').slice(0, 40) || t(`password ${(secrets.passwords?.length ?? 0) + 1}`, `รหัส ${(secrets.passwords?.length ?? 0) + 1}`);
+      const passwords = [...(secrets.passwords ?? []).filter((p) => p.label.toLowerCase() !== name.toLowerCase()), { label: name, value: value.slice(0, 100) }].slice(-20);
+      save({ ...secrets, passwords });
+      return { text: t(`✅ Saved the "${name}" password.`, `✅ บันทึกรหัส "${name}" แล้ว`) + tidy + (await retry()) };
+    }
+    case 'remove':
+    case 'delete': {
+      const name = rest.join(' ').toLowerCase();
+      const left = (secrets.passwords ?? []).filter((p) => p.label.toLowerCase() !== name);
+      if (!name || left.length === (secrets.passwords ?? []).length) return { text: t(`No saved password called "${rest.join(' ')}".`, `ไม่มีรหัสที่ชื่อ "${rest.join(' ')}"`) };
+      const formats = Object.fromEntries(Object.entries(secrets.formats ?? {}).filter(([, id]) => id.toLowerCase() !== `saved:${name}`));
+      save({ ...secrets, passwords: left, formats });
+      return { text: t('🗑 Removed.', '🗑 ลบแล้ว') };
+    }
+    case 'forget': {
+      if (!/^birth/i.test(rest[0] ?? '') && rest[0] !== 'วันเกิด') return { text: usage };
+      const { birthDate: _gone, ...restSecrets } = secrets;
+      save({ ...restSecrets, formats: Object.fromEntries(Object.entries(secrets.formats ?? {}).filter(([, id]) => !id.startsWith('birth:'))) });
+      return { text: t('🗑 Birth date forgotten.', '🗑 ลบวันเกิดแล้ว') };
+    }
+    default:
+      return { text: usage };
   }
 }

@@ -124,7 +124,9 @@ export function systemPrompt(cfg: Pick<Config, 'botName' | 'persona'>, google: b
       'Read a statement row by row: identical rows (the same shop and amount on one day) are separate purchases, so log each one. ' +
       'When the user sends a credit card statement (a photo or PDF), log every purchase on it with money_log without asking first (paid_with card, the card, the transaction date, time ""); ' +
       'purchases already logged (from slips, card alerts or an earlier copy) are recognised and skipped. Skip the rows for payments to the card (PAYMENT, ชำระเงิน) since the bill payment is logged from the bank side; log fees and interest as fees. ' +
-      'Give each item from_file (which photo or PDF it came from) so the file is kept with it; to check a logged slip or statement again later, use money_doc_read.' +
+      'Give each item from_file (which photo or PDF it came from) so the file is kept with it; to check a logged slip or statement again later, use money_doc_read. ' +
+      'Banks write dates in different orders: most Thai banks day first (DD/MM/YY), some month first (MM/DD/YY). Work out which from the statement period (every row falls inside it) and dates that only fit one way (a 13 or more), ' +
+      'and once you know a bank\'s order, save it with remember (e.g. "KTC statements write dates DD/MM/YY") so you read the next one the same way. If a bank\'s order is still unclear, ask before logging.' +
       (google ? ' You can also read their email for receipts, card alerts, bill payments, subscriptions and salary with money_scan_email.' : ''),
     'When the user asks you to teach or explain something (a word, grammar point, phrase or skill), first check lesson_find; if you taught it before, build on it ' +
       '(new angles, harder examples, or a quick quiz) instead of repeating the same lesson, unless they ask to go over it again. After teaching, save it with lesson_save. ' +
