@@ -69,6 +69,45 @@ function cardsCard(d, today) {
   return `<section class="card"><h2>💳 ${esc(T('onCards'))}</h2><p class="small muted" style="margin:0">${esc(T('onCardsHint'))}</p><ul class="list">${rows.join('')}</ul></section>`;
 }
 
+/** One loan's form: add (no loan) or edit. Owed left empty keeps the saved balance. */
+function loanForm(l) {
+  return `<form class="loan-form" ${l ? `data-loan="${esc(l.name)}"` : ''} hidden style="margin-top:8px">
+    ${l ? '' : `<label class="field">${esc(T('loanName'))}<input name="name" required maxlength="60" placeholder="${esc(T('loanNameHint'))}"></label>`}
+    <div class="row" style="gap:6px;flex-wrap:wrap">
+      <label class="field" style="margin:0">${esc(T('instalment'))}<input name="payment" type="number" min="1" step="0.01" required value="${l?.payment ?? ''}"></label>
+      <label class="field" style="margin:0">${esc(T('dueDay'))}<input name="dueDay" type="number" min="1" max="31" required value="${l?.dueDay ?? ''}"></label>
+      <label class="field" style="margin:0">${esc(T('owedNow'))}<input name="balance" type="number" min="0" step="0.01" placeholder="${esc(l?.owed !== null && l?.owed !== undefined ? String(l.owed) : T('optional'))}"></label>
+      <label class="field" style="margin:0">${esc(T('lastMonth'))}<input name="end" type="month" value="${esc(l?.end ?? '')}"></label>
+      <label class="field" style="margin:0">${esc(T('remindDays'))}<input name="remindDays" type="number" min="0" max="14" value="${l?.remindDays ?? 3}"></label>
+    </div>
+    <div class="row" style="gap:6px;margin-top:6px"><button class="btn" type="submit">${esc(T('save'))}</button>${l ? `<button class="btn ghost" type="button" data-forgetloan="${esc(l.name)}">${esc(T('forgetLoan'))}</button>` : ''}</div></form>`;
+}
+
+function loanStatusHtml(l, today) {
+  const left = daysUntil(today, l.due);
+  if (l.done) return `<span class="status" style="color:var(--good-text)">✓ ${esc(T('loanDone'))}</span>`;
+  if (l.paid > 0) return `<span class="status" style="color:var(--good-text)">✓ ${esc(T('billPaid', { n: baht(l.paid) }))}</span>`;
+  if (left < 0) return `<span class="status" style="color:var(--critical)">▲ ${esc(T('billOverdue', { d: short(l.due) }))}</span>`;
+  if (left <= l.remindDays) return `<span class="status" style="color:var(--serious)">! ${esc(left === 0 ? T('billToday') : T('billSoon', { n: left, d: short(l.due) }))}</span>`;
+  return `<span class="muted small">${esc(T('billDue', { d: short(l.due) }))}</span>`;
+}
+
+/** Loans: this month's instalment (paid, due soon, overdue) and what's still owed. Current month only. */
+function loansCard(d, today) {
+  if (d.back !== 0) return '';
+  const rows = d.loans.map((l) => {
+    const owed = l.owed !== null && !l.done ? T('loanOwed', { n: baht(l.owed) }) : '';
+    const left = l.left !== null && !l.done ? (l.leftEstimated ? T('loanLeftAbout', { n: l.left }) : T('loanLeft', { n: l.left })) : '';
+    return `<li style="flex-wrap:wrap"><span class="grow"><strong>🏛️ ${esc(l.name)}</strong>${l.lender ? ` <span class="muted small">${esc(l.lender)}</span>` : ''}<br>
+      ${loanStatusHtml(l, today)}${owed || left ? `<br><span class="muted small">${esc([owed, left].filter(Boolean).join(' · '))}</span>` : ''}<br>
+      <button class="chip" type="button" data-editloan="${esc(l.name)}">✏️ ${esc(T('edit'))}</button></span>
+      <span class="time">${baht(l.payment)}</span>${loanForm(l)}</li>`;
+  });
+  return `<section class="card"><h2>🏛️ ${esc(T('loans'))}</h2>
+    ${rows.length ? `<ul class="list">${rows.join('')}</ul>` : `<p class="small muted" style="margin:0">${esc(T('loansHint'))}</p>`}
+    <button class="chip" type="button" id="add-loan" style="margin-top:8px">＋ ${esc(T('addLoan'))}</button>${loanForm(null)}</section>`;
+}
+
 function filterName(d, filter) {
   if (filter.startsWith('m:')) return d.methods.find((m) => m.key === filter.slice(2))?.label ?? d.unsetLabel;
   return d.allCategories.find((c) => c.key === filter)?.label ?? filter;
@@ -83,7 +122,8 @@ function txnList(d, filter) {
     (x) => `<li class="txn" data-row="${x.id}"><span class="grow"><strong>${esc(x.payee || x.label)}</strong><br>
       <span class="muted small">${esc(dayLabel(x.day))} · </span><select data-cat="${x.id}" aria-label="${esc(T('category'))}">${options(x.category)}</select>
       ${x.flow === 'out' && !x.currency ? ` ${methods(x)}${x.method === 'card' && x.card ? ` <span class="muted small">${esc(x.card)}</span>` : ''}` : ''}
-      ${x.category === 'card_payment' && x.card ? `<br><span class="muted small">${esc(T('paysOff', { c: x.card }))}</span>` : ''}${x.note ? `<br><span class="muted small">${esc(x.note)}</span>` : ''}</span>
+      ${x.category === 'card_payment' && x.card ? `<br><span class="muted small">${esc(T('paysOff', { c: x.card }))}</span>` : ''}
+      ${x.category === 'loan' && d.loanNames.length ? `<br><select data-loanof="${x.id}" aria-label="${esc(T('whichLoan'))}">${x.loan ? '' : `<option value="" selected disabled>${esc(T('whichLoan'))}</option>`}${d.loanNames.map((n) => `<option ${x.loan && n.toLowerCase() === x.loan.toLowerCase() ? 'selected' : ''}>${esc(n)}</option>`).join('')}${x.loan && !d.loanNames.some((n) => n.toLowerCase() === x.loan.toLowerCase()) ? `<option selected>${esc(x.loan)}</option>` : ''}</select>` : x.category === 'loan' && x.loan ? `<br><span class="muted small">→ ${esc(x.loan)}</span>` : ''}${x.interest ? ` <span class="muted small">${esc(T('interestPart', { n: baht(x.interest) }))}</span>` : ''}${x.note ? `<br><span class="muted small">${esc(x.note)}</span>` : ''}</span>
       <span class="time" style="color:${x.flow === 'in' ? 'var(--good-text)' : 'var(--ink)'}">${x.flow === 'in' ? '+' : ''}${esc(amount(x))}</span>
       <button class="icon-del" type="button" data-del="${x.id}" aria-label="${esc(T('delete'))}">🗑</button></li>`,
   );
@@ -99,6 +139,7 @@ export async function render(el, ctx, back = 0, filter = '') {
       <button class="icon-btn" type="button" id="next" aria-label="${esc(T('nextMonth'))}" ${back === 0 ? 'disabled' : ''}>›</button></div>
     ${summaryCard(d)}
     ${cardsCard(d, d.today)}
+    ${loansCard(d, d.today)}
     <section class="card"><h2>📊 ${esc(T('byDay'))}</h2><div id="daily"></div></section>
     <section class="card"><h2>🏷️ ${esc(T('byCategory'))}</h2>${d.categories.some((c) => c.spent > 0) ? '<div id="cats"></div>' : `<p class="empty">${esc(T('noMoney'))}</p>`}</section>
     ${d.methods.some((m) => m.spent > 0) ? `<section class="card"><h2>💳 ${esc(T('byMethod'))}</h2><div id="methods"></div></section>` : ''}
@@ -148,6 +189,46 @@ export async function render(el, ctx, back = 0, filter = '') {
   el.querySelectorAll('[data-cat]').forEach((s) =>
     s.addEventListener('change', async () => {
       await api(`/money/${s.dataset.cat}`, { method: 'PUT', body: { category: s.value } });
+      toast(T('saved'));
+      await render(el, ctx, back, filter);
+    }),
+  );
+  const loanForms = [...el.querySelectorAll('form.loan-form')];
+  el.querySelectorAll('[data-editloan]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const f = loanForms.find((x) => x.dataset.loan === b.dataset.editloan);
+      f.hidden = !f.hidden;
+    }),
+  );
+  el.querySelector('#add-loan')?.addEventListener('click', () => {
+    const f = loanForms.find((x) => !x.dataset.loan);
+    f.hidden = !f.hidden;
+    if (!f.hidden) f.name.focus();
+  });
+  loanForms.forEach((f) =>
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const num = (v) => (v === '' ? undefined : Number(v));
+      try {
+        await api('/loans', { method: 'PUT', body: { name: f.dataset.loan ?? f.name.value, payment: num(f.payment.value), dueDay: num(f.dueDay.value), balance: num(f.balance.value), end: f.end.value, remindDays: num(f.remindDays.value) } });
+        toast(T('saved'));
+        await render(el, ctx, back, filter);
+      } catch (err) {
+        toast(err.message);
+      }
+    }),
+  );
+  el.querySelectorAll('[data-forgetloan]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      if (!confirm(T('confirmForgetLoan'))) return;
+      await api('/loans', { method: 'PUT', body: { name: b.dataset.forgetloan, payment: null } });
+      toast(T('saved'));
+      await render(el, ctx, back, filter);
+    }),
+  );
+  el.querySelectorAll('[data-loanof]').forEach((s) =>
+    s.addEventListener('change', async () => {
+      await api(`/money/${s.dataset.loanof}`, { method: 'PUT', body: { loan: s.value } });
       toast(T('saved'));
       await render(el, ctx, back, filter);
     }),
