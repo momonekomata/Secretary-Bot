@@ -1,4 +1,5 @@
 import type { DocumentInput } from './documents';
+import { accountStatuses, cleanAccountName, findAccount, setAccount } from './accounts';
 import type { Config } from './config';
 import { fastStage, stagesView, STAGES_NOTE, summarize as fastingSummary } from './fasting';
 import type { Google } from './google';
@@ -590,6 +591,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
               methods: byMethod(inPeriod).map((m) => ({ key: m.method ?? 'unset', label: methodLabel(m.method), spent: Math.round(m.spent), cards: m.cards.map((c) => ({ name: c.name, spent: Math.round(c.spent) })) })),
               loans: back === 0 ? (budget.loans ?? []).map((l) => { const s = loanStatus(all, l, today); return { name: l.name, lender: l.lender ?? null, payment: l.payment, dueDay: l.dueDay, end: l.end ?? null, remindDays: l.remindDays ?? 3, due: s.due, paid: s.paid, owed: s.owed, left: s.left, leftEstimated: s.leftEstimated, done: s.done }; }) : [],
               loanNames: (budget.loans ?? []).map((l) => l.name),
+              accounts: back === 0 ? accountStatuses(store, user.chatKey).map((s) => ({ name: s.account.name, balance: s.balance, told: s.told, toldAt: s.toldAt, moves: s.moves })) : [],
               cards: back === 0 ? cardBalances(all, budget.cards, localClock(at, tz).day).map((c) => ({ ...c, spent: Math.round(c.spent) })) : [],
               daily,
               txns: inPeriod
@@ -646,6 +648,24 @@ export function apiRoutes(deps: ApiDeps): Route[] {
         run: ({ user, params }) => {
           if (!store.removeMoney(user.chatKey, Number(params.id))) throw new HttpError(404, 'No such transaction');
           return { json: { ok: true } };
+        },
+      },
+      {
+        // What's in an account now (balance null stops tracking it).
+        method: 'PUT',
+        path: '/accounts',
+        run: ({ user, body }) => {
+          const name = cleanAccountName(body.name);
+          if (!name) throw new HttpError(400, t('Which account?', 'บัญชีไหน?'));
+          if (body.balance === null) {
+            const old = findAccount(store.budget(user.chatKey).accounts, name);
+            if (old) setAccount(store, user.chatKey, old.name, null, now());
+            return { json: { ok: true } };
+          }
+          const balance = Number(String(body.balance ?? '').replace(/[,฿\s]/g, ''));
+          if (String(body.balance ?? '').trim() === '' || !Number.isFinite(balance) || Math.abs(balance) > 10_000_000_000) throw new HttpError(400, t('Give the balance in THB', 'ใส่ยอดเงินเป็นบาท'));
+          const note = setAccount(store, user.chatKey, name, balance, now());
+          return { json: { ok: true, note } };
         },
       },
       {

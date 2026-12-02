@@ -69,6 +69,32 @@ function cardsCard(d, today) {
   return `<section class="card"><h2>💳 ${esc(T('onCards'))}</h2><p class="small muted" style="margin:0">${esc(T('onCardsHint'))}</p><ul class="list">${rows.join('')}</ul></section>`;
 }
 
+/** One account's form: add (no account) or say what's in it now. */
+function accountForm(a) {
+  return `<form class="account-form" ${a ? `data-account="${esc(a.name)}"` : ''} hidden style="margin-top:8px">
+    <div class="row" style="gap:6px;flex-wrap:wrap">
+      ${a ? '' : `<label class="field" style="margin:0">${esc(T('accountName'))}<input name="name" required maxlength="60" placeholder="${esc(T('accountNameHint'))}"></label>`}
+      <label class="field" style="margin:0">${esc(T('balanceNow'))}<input name="balance" type="number" step="0.01" required inputmode="decimal" value="${a ? a.balance : ''}"></label>
+    </div>
+    <div class="row" style="gap:6px;margin-top:6px"><button class="btn" type="submit">${esc(T('save'))}</button>${a ? `<button class="btn ghost" type="button" data-stopaccount="${esc(a.name)}">${esc(T('stopTracking'))}</button>` : ''}</div></form>`;
+}
+
+/** Accounts: what's in each, worked out from the last balance given and the transactions logged since. Current month only. */
+function accountsCard(d) {
+  if (d.back !== 0) return '';
+  const total = d.accounts.reduce((n, a) => n + a.balance, 0);
+  const rows = d.accounts.map((a) => {
+    const told = a.toldAt.slice(0, 10);
+    const how = a.moves ? T('accountSince', { n: baht(a.told), d: short(told), m: a.moves }) : T('accountAsOf', { d: short(told) });
+    return `<li style="flex-wrap:wrap"><span class="grow"><strong>${esc(a.name)}</strong><br><span class="muted small">${esc(how)}</span><br>
+      <button class="chip" type="button" data-editaccount="${esc(a.name)}">✏️ ${esc(T('edit'))}</button></span>
+      <span class="time">${a.balance < 0 ? '−' : ''}${baht(Math.abs(a.balance))}</span>${accountForm(a)}</li>`;
+  });
+  return `<section class="card"><h2>🏦 ${esc(T('accounts'))}${d.accounts.length > 1 ? ` · ${total < 0 ? '−' : ''}${baht(Math.abs(Math.round(total * 100) / 100))}` : ''}</h2>
+    ${rows.length ? `<ul class="list">${rows.join('')}</ul>` : `<p class="small muted" style="margin:0">${esc(T('accountsHint'))}</p>`}
+    <button class="chip" type="button" id="add-account" style="margin-top:8px">＋ ${esc(T('addAccount'))}</button>${accountForm(null)}</section>`;
+}
+
 /** One loan's form: add (no loan) or edit. Owed left empty keeps the saved balance. */
 function loanForm(l) {
   return `<form class="loan-form" ${l ? `data-loan="${esc(l.name)}"` : ''} hidden style="margin-top:8px">
@@ -154,6 +180,7 @@ export async function render(el, ctx, back = 0, filter = '') {
       <button class="icon-btn" type="button" id="next" aria-label="${esc(T('nextMonth'))}" ${back === 0 ? 'disabled' : ''}>›</button></div>
     ${summaryCard(d)}
     ${cardsCard(d, d.today)}
+    ${accountsCard(d)}
     ${loansCard(d, d.today)}
     <section class="card"><h2>📊 ${esc(T('byDay'))}</h2><div id="daily"></div></section>
     <section class="card"><h2>🏷️ ${esc(T('byCategory'))}</h2>${d.categories.some((c) => c.spent > 0) ? '<div id="cats"></div>' : `<p class="empty">${esc(T('noMoney'))}</p>`}</section>
@@ -204,6 +231,39 @@ export async function render(el, ctx, back = 0, filter = '') {
   el.querySelectorAll('[data-cat]').forEach((s) =>
     s.addEventListener('change', async () => {
       await api(`/money/${s.dataset.cat}`, { method: 'PUT', body: { category: s.value } });
+      toast(T('saved'));
+      await render(el, ctx, back, filter);
+    }),
+  );
+  const accountForms = [...el.querySelectorAll('form.account-form')];
+  el.querySelectorAll('[data-editaccount]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const f = accountForms.find((x) => x.dataset.account === b.dataset.editaccount);
+      f.hidden = !f.hidden;
+      if (!f.hidden) f.balance.select();
+    }),
+  );
+  el.querySelector('#add-account')?.addEventListener('click', () => {
+    const f = accountForms.find((x) => !x.dataset.account);
+    f.hidden = !f.hidden;
+    if (!f.hidden) f.name.focus();
+  });
+  accountForms.forEach((f) =>
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api('/accounts', { method: 'PUT', body: { name: f.dataset.account ?? f.name.value, balance: f.balance.value } });
+        toast(r.note || T('saved'));
+        await render(el, ctx, back, filter);
+      } catch (err) {
+        toast(err.message);
+      }
+    }),
+  );
+  el.querySelectorAll('[data-stopaccount]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      if (!confirm(T('confirmStopTracking'))) return;
+      await api('/accounts', { method: 'PUT', body: { name: b.dataset.stopaccount, balance: null } });
       toast(T('saved'));
       await render(el, ctx, back, filter);
     }),

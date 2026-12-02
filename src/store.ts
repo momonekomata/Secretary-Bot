@@ -104,6 +104,8 @@ export interface Txn {
   interest?: number;
   /** The slip, receipt or statement it was read from, kept in data/receipts (see receipts.ts). */
   doc?: string;
+  /** For a move between the user's own accounts (own, savings): the account it went into. */
+  toAccount?: string;
 }
 
 export interface Budget {
@@ -120,6 +122,8 @@ export interface Budget {
    * (as of balanceAt, an ISO instant: payments logged after it come off), the last month (YYYY-MM) and reminder days.
    */
   loans?: { name: string; payment: number; dueDay: number; lender?: string; balance?: number; balanceAt?: string; end?: string; remindDays?: number }[];
+  /** Bank accounts, e-wallets and cash: what was in each at a time; logged transactions since move it (see accounts.ts). */
+  accounts?: { name: string; balance: number; balanceAt: string }[];
 }
 
 /** A food in the user's own database (by barcode, from a nutrition label, or corrected by the user). */

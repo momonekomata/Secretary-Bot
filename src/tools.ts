@@ -12,9 +12,10 @@ import { foodLine, lookupBarcode } from './fooddb';
 import { usdaLine, usdaSearch } from './nutrition';
 import { fetchThaiFcd, saveThaiFcd, thaiFcdRef } from './thaifcd';
 import { cleanLoan, findLoan, loanLine, loanPaymentNote, loanStatus, setLoan } from './loans';
+import { accountLine, accountsLine, accountStatuses, cleanAccountName, findAccount, sameAccount, setAccount, touchedAccounts } from './accounts';
 import { budgetAlerts, cardPaymentCheck, cleanCardInfo, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, newBatch, sumNumbers, report, scanEmail, scanSummary, txnLine } from './money';
 import { fetchNews, formatNews } from './news';
-import type { City, Store } from './store';
+import type { City, Store, Txn } from './store';
 import { formatTime, localClock, localDay, parseHHMM, REPEATS, type Repeat } from './time';
 import { findLessons, lessonDetail, recordQuiz, saveLesson, today as lessonDay } from './lessons';
 import { cleanMood } from './moods';
@@ -336,6 +337,8 @@ const MONEY: ToolSpec[] = [
           note: str('A few words (what it was for), or "".'),
           discount: num('Part paid by a co-pay scheme or discount, e.g. the ไทยช่วยไทย 60/40 share; 0 if none.'),
           from_file: int('Which photo or PDF of this message it was read from (1 = the first; photos come before PDFs), so the file is kept with it; 0 if not read from one.'),
+          to_account: str('For a move between the user\'s own accounts (own, savings): the account it went into, e.g. "KBank x5678"; else "".'),
+          balance_after: num('The balance the slip, alert or SMS shows left in the account after this (ยอดคงเหลือ, available balance); -1 if not shown.'),
         }),
       },
     }),
@@ -353,6 +356,8 @@ const MONEY: ToolSpec[] = [
       card: str('The credit card used (or paid off, for a card_payment), e.g. "KTC x1234"; or "".'),
       loan: str('For a loan instalment: the saved loan it paid; or "".'),
       interest: num('For a loan instalment: the interest part; 0 to keep.'),
+      account: str('The account it was paid from (or into), e.g. "ttb x1234"; or "".'),
+      to_account: str('For a move between the user\'s own accounts: the account it went into; or "".'),
     }),
   },
   { name: 'money_remove', description: 'Delete a logged transaction by number.', parameters: obj({ id: int('Transaction number.') }) },
@@ -398,6 +403,17 @@ const MONEY: ToolSpec[] = [
       due_day: int('Day of the month payment is due (1-31).'),
       remind_days_before: int('How many days before the due date to start reminding (0-14); 0 for the default of 3.'),
       remove: { type: 'boolean', description: 'Forget this card\'s dates instead.' },
+    }),
+  },
+  {
+    name: 'account_set',
+    description:
+      'Save how much is in one of the user\'s accounts now: a bank account, e-wallet or cash ("I have 52,300 in my ttb account"). From then on, every transaction logged ' +
+      'from or into it moves the balance, so money_report shows what is in each account. Saying it again corrects it and tells how far the log was off. remove: true stops tracking it.',
+    parameters: obj({
+      name: str('The account as the user calls it, with the last digits when known, e.g. "ttb x1234", "KBank savings x5678", "TrueMoney", "Cash".'),
+      balance: num('The amount in it now, in THB; -1 when removing.'),
+      remove: { type: 'boolean', description: 'Stop tracking this account instead.' },
     }),
   },
   {
@@ -1005,6 +1021,8 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         const source = s('source') === 'slip' ? 'slip' : 'chat';
         const lines: string[] = [];
         const unknown: number[] = [];
+        const logged: Txn[] = [];
+        const offers = new Set<string>();
         const batch = newBatch();
         // The photos and PDFs of this message, kept (once each) when something is logged from them.
         const files: KeptFile[] = [
@@ -1028,18 +1046,23 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
           const r = logTxn(
             ctx.store,
             ctx.chatKey,
-            { date: str('date'), time: str('time'), amount, currency: str('currency'), category: str('category'), payee: str('payee'), account: str('account'), ref: str('ref'), note: str('note'), discount: Number(it.discount) || 0, source, paidWith: str('paid_with'), card: str('card'), loan: str('loan'), interest: Number(it.interest) || 0, doc: keep(Number(it.from_file) || (source === 'slip' && files.length === 1 ? 1 : 0)) },
+            { date: str('date'), time: str('time'), amount, currency: str('currency'), category: str('category'), payee: str('payee'), account: str('account'), ref: str('ref'), note: str('note'), discount: Number(it.discount) || 0, source, paidWith: str('paid_with'), card: str('card'), loan: str('loan'), interest: Number(it.interest) || 0, toAccount: str('to_account'), balanceAfter: it.balance_after === undefined || it.balance_after === null || it.balance_after === '' ? -1 : Number(String(it.balance_after).replace(/,/g, '')), doc: keep(Number(it.from_file) || (source === 'slip' && files.length === 1 ? 1 : 0)) },
             tz,
             now,
             batch,
           );
           lines.push(`${r.duplicate ? 'Already logged' : 'Logged'} ${txnLine(r.txn)}`);
+          const shown = Number(String(it.balance_after ?? -1).replace(/,/g, ''));
+          if (shown >= 0 && r.txn.account && !findAccount(ctx.store.budget(ctx.chatKey).accounts, r.txn.account))
+            offers.add(`The slip shows ${r.txn.account} has ฿${shown.toLocaleString('en-US')} left: offer to keep track of this account (account_set).`);
           if (r.duplicate) continue;
+          logged.push(r.txn);
           if (r.txn.category === 'loan') lines.push(loanPaymentNote(ctx.store, ctx.chatKey, r.txn, localDay(now, tz)));
           if (r.txn.category === 'card_payment') lines.push(cardPaymentCheck(ctx.store.money(ctx.chatKey), r.txn, ctx.store.budget(ctx.chatKey).cards));
           else if (flowOf(r.txn.category) === 'out' && !r.txn.currency && !methodOf(r.txn)) unknown.push(r.txn.id);
         }
         if (unknown.length) lines.push(`How ${unknown.map((id) => `#${id}`).join(', ')} was paid is unknown: ask the user in one short question (credit card, transfer/QR, e-wallet or cash; which card) and set it with money_edit.`);
+        lines.push(...touchedAccounts(ctx.store, ctx.chatKey, logged, tz), ...offers);
         const alerts = budgetAlerts(ctx.store, ctx.chatKey, now, tz);
         return ok([...lines, ...alerts, '', report(ctx.store, ctx.chatKey, now, tz)].join('\n'));
       }
@@ -1061,6 +1084,8 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         }
         if (s('loan')) patch.loan = s('loan').slice(0, 60);
         if (Number(a.interest) > 0) patch.interest = Math.round(Number(a.interest) * 100) / 100;
+        if (s('account')) patch.account = s('account').slice(0, 120);
+        if (s('to_account')) patch.toAccount = s('to_account').slice(0, 60);
         const t = ctx.store.updateMoney(ctx.chatKey, Number(a.id), patch);
         if (!t) return fail(`No transaction #${a.id}.`);
         if (t.category === 'loan' && (patch.loan || patch.interest)) return ok(`Updated ${txnLine(t)}\n${loanPaymentNote(ctx.store, ctx.chatKey, t, localDay(now, tz))}`);
@@ -1102,6 +1127,23 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         const nums = (Array.isArray(a.numbers) ? a.numbers : []).map((n) => Number(String(n).replace(/,/g, '')));
         if (!nums.length || nums.some((n) => !Number.isFinite(n))) return fail('Give the amounts as a list of numbers.');
         return ok(sumNumbers(nums));
+      }
+      case 'account_set': {
+        const name = cleanAccountName(a.name);
+        if (!name) return fail('Which account?');
+        const accounts = ctx.store.budget(ctx.chatKey).accounts;
+        if (a.remove === true) {
+          const old = findAccount(accounts, name);
+          if (!old) return fail(`No tracked account "${name}". Tracked: ${accounts?.map((x) => x.name).join(', ') || 'none'}.`);
+          setAccount(ctx.store, ctx.chatKey, old.name, null, now);
+          return ok(`Stopped tracking ${old.name} (its transactions stay in the money log).`);
+        }
+        const balance = Number(String(a.balance ?? '').replace(/[,฿\s]/g, ''));
+        if (!Number.isFinite(balance) || balance < -10_000_000 || balance > 10_000_000_000) return fail('Give the balance in THB.');
+        const note = setAccount(ctx.store, ctx.chatKey, name, balance, now);
+        const s = accountStatuses(ctx.store, ctx.chatKey);
+        const saved = s.find((x) => sameAccount(x.account.name, name))!;
+        return ok([`Saved. ${accountLine(saved, tz)}`, note, accountsLine(ctx.store, ctx.chatKey)].filter(Boolean).join('\n'));
       }
       case 'loan_set': {
         const name = s('name');
