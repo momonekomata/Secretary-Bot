@@ -1,6 +1,8 @@
 import type { Config } from './config';
 import { formatEmails, formatEvents, formatTasks, type Google, type GoogleFeature } from './google';
 import type { ImageInput, ToolResult, ToolSpec } from './llm/types';
+import type { DocumentInput } from './documents';
+import type { KeptFile } from './receipts';
 import { formatPlaces, TRAVEL_MODES, type Maps, type TravelMode } from './maps';
 import { ACTIVITY, bodyNumbers, formatBody, formatFoodDay, MEALS } from './health';
 import { history, type HealthData } from './healthdb';
@@ -42,6 +44,10 @@ export interface ToolContext {
   pictures?: Pictures | null;
   /** Photos the user sent with this message (e.g. art to use as the character's look). */
   turnImages?: ImageInput[];
+  /** PDFs the user sent with this message. */
+  turnDocuments?: DocumentInput[];
+  /** Has the AI look at a kept slip or statement again and answer a question about it. */
+  readKept?: (file: KeptFile, ask: string) => Promise<string>;
   /** The bot's name, for pictures. */
   botName?: string;
   /** Hermes Agent on the user's server (when HERMES_URL and HERMES_API_KEY are set). */
@@ -315,7 +321,7 @@ const MONEY: ToolSpec[] = [
         type: 'array',
         description: 'Transactions.',
         items: obj({
-          date: str('YYYY-MM-DD in the Gregorian calendar (Thai slips use the Buddhist year: 2569 = 2026), or "" for today.'),
+          date: str('YYYY-MM-DD in the Gregorian calendar (Thai slips use the Buddhist year: 2569 or 69 = 2026), or "" for today.'),
           time: str('HH:MM local time, or "".'),
           amount: num('Amount actually paid or received (after any co-pay or discount), positive.'),
           currency: str('ISO currency code, usually "THB".'),
@@ -329,6 +335,7 @@ const MONEY: ToolSpec[] = [
           ref: str('Reference / transaction number from the slip, or "".'),
           note: str('A few words (what it was for), or "".'),
           discount: num('Part paid by a co-pay scheme or discount, e.g. the ไทยช่วยไทย 60/40 share; 0 if none.'),
+          from_file: int('Which photo or PDF of this message it was read from (1 = the first; photos come before PDFs), so the file is kept with it; 0 if not read from one.'),
         }),
       },
     }),
@@ -349,6 +356,13 @@ const MONEY: ToolSpec[] = [
     }),
   },
   { name: 'money_remove', description: 'Delete a logged transaction by number.', parameters: obj({ id: int('Transaction number.') }) },
+  {
+    name: 'money_doc_read',
+    description:
+      'Look again at the slip, receipt or statement a logged transaction (marked 📎) was read from, and answer a question about it, ' +
+      'e.g. "list every row with its transaction date and amount" to check what was logged.',
+    parameters: obj({ id: int('Transaction number.'), question: str('What to find in the file.') }),
+  },
   {
     name: 'money_report',
     description:
@@ -992,6 +1006,18 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         const lines: string[] = [];
         const unknown: number[] = [];
         const batch = newBatch();
+        // The photos and PDFs of this message, kept (once each) when something is logged from them.
+        const files: KeptFile[] = [
+          ...(ctx.turnImages ?? []).map((i) => ({ mediaType: i.mediaType, data: Buffer.from(i.data, 'base64') })),
+          ...(ctx.turnDocuments ?? []).map((d) => ({ mediaType: d.mediaType, data: Buffer.from(d.data, 'base64'), name: d.name })),
+        ];
+        const kept = new Map<number, string>();
+        const keep = (n: number) => {
+          const f = files[n - 1];
+          if (!f) return undefined;
+          if (!kept.has(n)) kept.set(n, ctx.store.receipts.add(ctx.chatKey, f, now));
+          return kept.get(n);
+        };
         for (const it of items) {
           const amount = Number(it.amount);
           if (!(amount > 0)) {
@@ -1002,7 +1028,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
           const r = logTxn(
             ctx.store,
             ctx.chatKey,
-            { date: str('date'), time: str('time'), amount, currency: str('currency'), category: str('category'), payee: str('payee'), account: str('account'), ref: str('ref'), note: str('note'), discount: Number(it.discount) || 0, source, paidWith: str('paid_with'), card: str('card'), loan: str('loan'), interest: Number(it.interest) || 0 },
+            { date: str('date'), time: str('time'), amount, currency: str('currency'), category: str('category'), payee: str('payee'), account: str('account'), ref: str('ref'), note: str('note'), discount: Number(it.discount) || 0, source, paidWith: str('paid_with'), card: str('card'), loan: str('loan'), interest: Number(it.interest) || 0, doc: keep(Number(it.from_file) || (source === 'slip' && files.length === 1 ? 1 : 0)) },
             tz,
             now,
             batch,
@@ -1043,6 +1069,15 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
           return ok(`Updated ${txnLine(t)}\n${cardPaymentCheck(ctx.store.money(ctx.chatKey), t, ctx.store.budget(ctx.chatKey).cards)}`);
         }
         return ok(`Updated ${txnLine(t)}`);
+      }
+      case 'money_doc_read': {
+        const txn = ctx.store.money(ctx.chatKey).find((x) => x.id === Number(a.id));
+        if (!txn) return fail(`No transaction #${a.id}.`);
+        const file = txn.doc ? ctx.store.receipts.get(ctx.chatKey, txn.doc) : null;
+        if (!file) return fail(`#${txn.id} has no kept slip or statement.`);
+        if (!ctx.readKept) return fail('Reading files is not available.');
+        const others = ctx.store.money(ctx.chatKey).filter((x) => x.doc === txn.doc).map((x) => `#${x.id}`);
+        return ok(`Logged from this file: ${others.join(', ')}. ${UNTRUSTED}\n${await ctx.readKept(file, s('question') || 'List what this document records.')}`);
       }
       case 'money_remove': {
         const t = ctx.store.removeMoney(ctx.chatKey, Number(a.id));

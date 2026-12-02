@@ -22,6 +22,7 @@ import { appChatCopy } from './webreplies';
 import { WebApp } from './webapp';
 import { apiRoutes } from './webapi';
 import { moreRoutes } from './webapi-more';
+import type { DocumentInput } from './documents';
 import type { ImageInput } from './llm/types';
 import { buildExport } from './export';
 import { Hermes } from './hermes';
@@ -231,8 +232,8 @@ hermes.setSender(
 if (hermes.available) hermes.resume();
 // The app's chat is the same conversation as Telegram. Pictures drawn on the way come back with the reply;
 // Hermes tasks the AI prepares need Telegram's Send button, so they're dropped here (as in the bot's own API).
-const appChat = async (chatKey: string, text: string, forAi?: string, images?: { mediaType: string; data: string }[]) => {
-  const reply = await agent.reply({ chatKey, text, fileText: forAi, images: images as ImageInput[] | undefined, kind: 'app' });
+const appChat = async (chatKey: string, text: string, forAi?: string, images?: { mediaType: string; data: string }[], documents?: DocumentInput[]) => {
+  const reply = await agent.reply({ chatKey, text, fileText: forAi, images: images as ImageInput[] | undefined, documents, fileNames: documents?.map((d) => d.name), kind: 'app' });
   agent.hermes?.take(chatKey);
   const pics = agent.pictures?.take(chatKey) ?? [];
   store.notePictures(chatKey, pics.flatMap((p) => (p.id ? [p.id] : [])));
@@ -241,7 +242,7 @@ const appChat = async (chatKey: string, text: string, forAi?: string, images?: {
   const moodId = mood ? store.settings().moodPictures?.[mood] : undefined;
   // A silent copy in Telegram, so that chat has the whole conversation too (no sound or vibration).
   if (store.settings().appChatCopies !== false && chatKey.startsWith('telegram:')) {
-    const copy = appChatCopy({ text, photos: images?.length ?? 0, reply, pictures: pics.length, botName: agent.botName });
+    const copy = appChatCopy({ text, photos: images?.length ?? 0, files: documents?.map((d) => d.name), reply, pictures: pics.length, botName: agent.botName });
     channels.sendSilently(chatKey, copy).catch((e: Error) => console.log('App chat copy to Telegram failed:', e.message));
   }
   return { text: reply, pictures: pics.map((p) => ({ mimeType: p.mimeType, data: p.data.toString('base64') })), mood: mood && moodId ? { name: mood, pictureId: moodId } : null };

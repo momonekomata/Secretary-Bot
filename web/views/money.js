@@ -113,6 +113,20 @@ function filterName(d, filter) {
   return d.allCategories.find((c) => c.key === filter)?.label ?? filter;
 }
 
+/** Shows a kept slip (a photo) or statement (a PDF) over the screen; a tap outside closes it. */
+function showDoc(blob) {
+  const url = URL.createObjectURL(blob);
+  const v = document.createElement('div');
+  v.className = 'viewer';
+  v.innerHTML =
+    blob.type === 'application/pdf'
+      ? `<div class="doc-frame"><iframe title="${esc(T('viewSlip'))}" src="${esc(url)}"></iframe><p><a class="btn" href="${esc(url)}" target="_blank" rel="noopener">${esc(T('openFile'))}</a> <button class="btn" type="button" data-close>${esc(T('close'))}</button></p></div>`
+      : `<img alt="${esc(T('viewSlip'))}" src="${esc(url)}">`;
+  const close = () => (v.remove(), URL.revokeObjectURL(url));
+  v.addEventListener('click', (e) => (e.target === v || e.target.tagName === 'IMG' || e.target.dataset.close !== undefined) && close());
+  document.body.append(v);
+}
+
 function txnList(d, filter) {
   const options = (sel) => d.allCategories.map((c) => `<option value="${esc(c.key)}" ${c.key === sel ? 'selected' : ''}>${esc(c.label)}</option>`).join('');
   // How it was paid: only for spending. "Not set" shows until it's picked.
@@ -125,6 +139,7 @@ function txnList(d, filter) {
       ${x.category === 'card_payment' && x.card ? `<br><span class="muted small">${esc(T('paysOff', { c: x.card }))}</span>` : ''}
       ${x.category === 'loan' && d.loanNames.length ? `<br><select data-loanof="${x.id}" aria-label="${esc(T('whichLoan'))}">${x.loan ? '' : `<option value="" selected disabled>${esc(T('whichLoan'))}</option>`}${d.loanNames.map((n) => `<option ${x.loan && n.toLowerCase() === x.loan.toLowerCase() ? 'selected' : ''}>${esc(n)}</option>`).join('')}${x.loan && !d.loanNames.some((n) => n.toLowerCase() === x.loan.toLowerCase()) ? `<option selected>${esc(x.loan)}</option>` : ''}</select>` : x.category === 'loan' && x.loan ? `<br><span class="muted small">→ ${esc(x.loan)}</span>` : ''}${x.interest ? ` <span class="muted small">${esc(T('interestPart', { n: baht(x.interest) }))}</span>` : ''}${x.note ? `<br><span class="muted small">${esc(x.note)}</span>` : ''}</span>
       <span class="time" style="color:${x.flow === 'in' ? 'var(--good-text)' : 'var(--ink)'}">${x.flow === 'in' ? '+' : ''}${esc(amount(x))}</span>
+      ${x.doc ? `<button class="icon-del" type="button" data-doc="${x.id}" aria-label="${esc(T('viewSlip'))}" title="${esc(T('viewSlip'))}">📎</button>` : ''}
       <button class="icon-del" type="button" data-del="${x.id}" aria-label="${esc(T('delete'))}">🗑</button></li>`,
   );
   return `<section class="card"><h2>🧾 ${esc(T('transactions'))}${filter ? ` · ${esc(filterName(d, filter))} <button class="chip" type="button" id="clear-filter">✕ ${esc(T('all'))}</button>` : ''}</h2>
@@ -270,6 +285,15 @@ export async function render(el, ctx, back = 0, filter = '') {
       await api(`/money/${s.dataset.method}`, { method: 'PUT', body });
       toast(T('saved'));
       await render(el, ctx, back, filter);
+    }),
+  );
+  el.querySelectorAll('[data-doc]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      try {
+        showDoc(await api(`/money/${b.dataset.doc}/doc`));
+      } catch (err) {
+        toast(err.message);
+      }
     }),
   );
   el.querySelectorAll('[data-del]').forEach((b) =>

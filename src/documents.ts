@@ -106,6 +106,7 @@ export function fileToInput(name: string, mime: string, buf: Buffer): FileInput 
   const cut = (t: string) => (t.length > MAX_DOC_TEXT ? `${t.slice(0, MAX_DOC_TEXT)}\n[…cut]` : t);
   switch (kind) {
     case 'pdf':
+      if (pdfLocked(buf)) throw new UserFacingError(lockedPdf(name));
       return { documents: [{ name, mediaType: 'application/pdf', data: buf.toString('base64') }] };
     case 'image':
       return { images: [{ mediaType: mime as 'image/jpeg', data: buf.toString('base64') }] };
@@ -121,6 +122,18 @@ export function fileToInput(name: string, mime: string, buf: Buffer): FileInput 
         ),
       );
   }
+}
+
+/** Whether a PDF is encrypted (bank e-statements usually are, with a password): the AI can't open those. */
+export function pdfLocked(buf: Buffer): boolean {
+  return /\/Encrypt\s*\d+\s+\d+\s+R|\/Encrypt\s*<</.test(buf.toString('latin1'));
+}
+
+export function lockedPdf(name: string): string {
+  return t(
+    `${name} is protected with a password, so I can't open it. Send me screenshots of its pages instead, or save a copy without the password (open it on your phone, then Print → Save as PDF) and send that.`,
+    `ไฟล์ ${name} ล็อกด้วยรหัสผ่าน เลยเปิดไม่ได้ ส่งภาพหน้าจอของแต่ละหน้ามาแทนได้ หรือบันทึกสำเนาที่ไม่มีรหัสผ่าน (เปิดไฟล์ในมือถือ แล้วสั่งพิมพ์ → บันทึกเป็น PDF) แล้วส่งมา`,
+  );
 }
 
 /** An error whose message is safe and helpful to show to the user as-is. */

@@ -211,8 +211,12 @@ const STRINGS = {
   // Chat
   chatSub: ['The same conversation as in Telegram. Photos work too (food, slips, labels).', 'บทสนทนาเดียวกับใน Telegram ส่งรูปได้ด้วย (อาหาร สลิป ฉลาก)'],
   chatPlaceholder: ['Message Runa…', 'พิมพ์ถึง Runa…'],
-  addPhoto: ['Add a photo', 'เพิ่มรูป'],
+  addPhoto: ['Add a photo or PDF', 'เพิ่มรูปหรือ PDF'],
   badPhoto: ["That photo couldn't be opened.", 'เปิดรูปนี้ไม่ได้'],
+  pdfTooBig: ['That PDF is too big (max 10 MB).', 'ไฟล์ PDF ใหญ่เกินไป (สูงสุด 10 MB)'],
+  viewSlip: ['Show the slip or statement', 'ดูสลิปหรือใบแจ้งยอด'],
+  openFile: ['Open', 'เปิด'],
+  close: ['Close', 'ปิด'],
   lostWaiting: ['The connection dropped. Getting the answer…', 'การเชื่อมต่อหลุด กำลังดึงคำตอบ…'],
   notSent: ["Your message didn't get through. It's back in the box: send it again.", 'ข้อความส่งไม่ถึง ใส่กลับไว้ในช่องพิมพ์แล้ว ลองส่งอีกครั้ง'],
   noAnswerYet: ['No answer yet. It will show here when you come back to this screen.', 'ยังไม่มีคำตอบ กลับมาที่หน้านี้อีกครั้งแล้วจะเห็นคำตอบ'],

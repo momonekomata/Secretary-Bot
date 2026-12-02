@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { Receipts } from './receipts';
 import { join } from 'node:path';
 import type { Effort } from './config';
 import type { ReviewSession } from './review';
@@ -100,6 +101,8 @@ export interface Txn {
   /** For a loan instalment: which saved loan it paid, and the interest part of it when known. */
   loan?: string;
   interest?: number;
+  /** The slip, receipt or statement it was read from, kept in data/receipts (see receipts.ts). */
+  doc?: string;
 }
 
 export interface Budget {
@@ -303,9 +306,12 @@ const empty = (): Data => ({
 export class Store {
   private data: Data;
   private file: string | null;
+  /** Slips and statements the user sent, kept beside the transactions read from them. */
+  readonly receipts: Receipts;
 
   constructor(dir: string | null) {
     this.file = dir ? join(dir, 'store.json') : null;
+    this.receipts = new Receipts(dir ? join(dir, 'receipts') : null);
     this.data = empty();
     if (dir && this.file) {
       mkdirSync(dir, { recursive: true });
@@ -753,6 +759,8 @@ export class Store {
     if (t) {
       this.data.money[chatKey] = this.money(chatKey).filter((x) => x.id !== id);
       this.save();
+      // The slip goes with the last transaction read from it.
+      if (t.doc && !this.money(chatKey).some((x) => x.doc === t.doc)) this.receipts.remove(t.doc);
     }
     return t;
   }

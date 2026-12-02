@@ -1,3 +1,4 @@
+import type { DocumentInput } from './documents';
 import type { Config } from './config';
 import { fastStage, stagesView, STAGES_NOTE, summarize as fastingSummary } from './fasting';
 import type { Google } from './google';
@@ -35,7 +36,7 @@ export interface ApiDeps {
   /** Reads receipts, card alerts, bills and salary from Gmail into the money log; returns a summary. */
   scanEmail?: (chatKey: string) => Promise<string>;
   /** A chat turn with the AI in the user's chat (the same history as Telegram); pictures it drew come back too. */
-  chat?: (chatKey: string, text: string, forAi?: string, images?: { mediaType: string; data: string }[]) => Promise<ChatReply>;
+  chat?: (chatKey: string, text: string, forAi?: string, images?: { mediaType: string; data: string }[], documents?: DocumentInput[]) => Promise<ChatReply>;
   /** Replies the app can collect by id if its request was lost (shared with the photo route). */
   replies?: Replies;
 }
@@ -595,7 +596,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
                 .filter((x) => !cat || x.category === cat)
                 .filter((x) => !paid || (flowOf(x.category) === 'out' && !x.currency && (methodOf(x) ?? 'unset') === paid))
                 .sort((a, b) => b.ts.localeCompare(a.ts))
-                .map((x) => ({ id: x.id, day: x.day, ts: x.ts, amount: x.amount, currency: x.currency ?? null, category: x.category, label: labelOf(x.category), flow: flowOf(x.category), payee: x.payee, note: x.note ?? null, source: x.source, method: methodOf(x), card: x.category === 'card_payment' ? x.card ?? null : cardOf(x), loan: x.loan ?? null, interest: x.interest ?? null })),
+                .map((x) => ({ id: x.id, day: x.day, ts: x.ts, amount: x.amount, currency: x.currency ?? null, category: x.category, label: labelOf(x.category), flow: flowOf(x.category), payee: x.payee, note: x.note ?? null, source: x.source, method: methodOf(x), card: x.category === 'card_payment' ? x.card ?? null : cardOf(x), loan: x.loan ?? null, interest: x.interest ?? null, doc: !!x.doc })),
               allCategories: CATEGORY_KEYS.map((k) => ({ key: k, label: labelOf(k) })),
               allMethods: PAY_METHOD_KEYS.map((k) => ({ key: k, label: methodLabel(k) })),
               unsetLabel: methodLabel(null),
@@ -626,6 +627,17 @@ export function apiRoutes(deps: ApiDeps): Route[] {
           if (!Object.keys(patch).length) throw new HttpError(400, 'Nothing to change');
           if (!store.updateMoney(user.chatKey, Number(params.id), patch)) throw new HttpError(404, 'No such transaction');
           return { json: { ok: true } };
+        },
+      },
+      {
+        // The slip, receipt or statement a transaction was read from.
+        method: 'GET',
+        path: '/money/:id/doc',
+        run: ({ user, params }) => {
+          const txn = store.money(user.chatKey).find((x) => x.id === Number(params.id));
+          const file = txn?.doc ? store.receipts.get(user.chatKey, txn.doc) : null;
+          if (!file) throw new HttpError(404, 'No slip kept for this one');
+          return { file: { data: file.data, type: file.mediaType } };
         },
       },
       {
