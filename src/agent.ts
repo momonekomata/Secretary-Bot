@@ -154,6 +154,20 @@ export function systemPrompt(cfg: Pick<Config, 'botName' | 'persona'>, google: b
     .join('\n\n');
 }
 
+/** A reply that took longer than this gets a line in the log: how long, how many AI calls, and which tools. */
+export const SLOW_TURN_MS = 45_000;
+
+export function slowTurnLine(chatKey: string, ms: number, toolMs: number, calls: string[], tools: string[]): string | null {
+  if (ms < SLOW_TURN_MS) return null;
+  const counts = [...new Set(calls)].map((c) => `${c} ${calls.filter((x) => x === c).length}`).join(', ');
+  return `Agent: slow reply in ${chatKey}: ${Math.round(ms / 1000)} s (AI ${Math.round(Math.max(0, ms - toolMs) / 1000)} s over ${calls.length} call(s)${counts ? `: ${counts}` : ''}; tools ${Math.round(toolMs / 1000)} s${tools.length ? `: ${tools.join(', ')}` : ''})`;
+}
+
+function logSlowTurn(chatKey: string, ms: number, toolMs: number, calls: string[], tools: string[]) {
+  const line = slowTurnLine(chatKey, ms, toolMs, calls, tools);
+  if (line) console.log(line);
+}
+
 export class Agent {
   private systemCache: { key: string; text: string } | null = null;
   private tools: ToolSpec[];
@@ -451,6 +465,11 @@ export class Agent {
     }
     const { chatKey } = input;
     const kind = input.kind ?? 'chat';
+    // Timing, for the log line on a slow reply (no message text is logged).
+    const started = Date.now();
+    const calls: string[] = [];
+    const tools: string[] = [];
+    let toolMs = 0;
     const result = await this.provider().run({
       model: this.model,
       effort: this.effort,
@@ -462,27 +481,39 @@ export class Agent {
       note: this.contextNote(chatKey, input.userName),
       tools: this.tools,
       webTools: this.cfg.webTools,
-      runTool: (name, args) =>
-        runTool(name, args, {
-          chatKey,
-          store: this.store,
-          cfg: this.cfg,
-          google: this.google,
-          maps: this.maps,
-          health: this.health,
-          readPdf: (n, pdf) => this.readPdf(n, pdf),
-          extract: (instructions, data) => this.extract(instructions, data, 'money'),
-          now: this.now,
-          pictures: this.pictures,
-          turnImages: input.images,
-          turnDocuments: input.documents,
-          readKept: (f, ask) => this.readKept(f, ask),
-          botName: this.botName,
-          hermes: this.hermes,
-          aiCost: (bill) => this.costReport(bill),
-        }),
-      onUsage: (u) => this.recordUsage(u, kind),
+      runTool: async (name, args) => {
+        const t0 = Date.now();
+        try {
+          return await runTool(name, args, {
+            chatKey,
+            store: this.store,
+            cfg: this.cfg,
+            google: this.google,
+            maps: this.maps,
+            health: this.health,
+            readPdf: (n, pdf) => this.readPdf(n, pdf),
+            extract: (instructions, data) => this.extract(instructions, data, 'money'),
+            now: this.now,
+            pictures: this.pictures,
+            turnImages: input.images,
+            turnDocuments: input.documents,
+            readKept: (f, ask) => this.readKept(f, ask),
+            botName: this.botName,
+            hermes: this.hermes,
+            aiCost: (bill) => this.costReport(bill),
+          });
+        } finally {
+          const ms = Date.now() - t0;
+          toolMs += ms;
+          tools.push(`${name} ${(ms / 1000).toFixed(1)} s`);
+        }
+      },
+      onUsage: (u) => {
+        calls.push(u.via ?? u.model);
+        this.recordUsage(u, kind);
+      },
     });
+    logSlowTurn(chatKey, Date.now() - started, toolMs, calls, tools);
 
     let reply = result.refused ? t("Sorry, I can't help with that one.", 'ขอโทษนะ เรื่องนี้ช่วยไม่ได้จริง ๆ') : result.text;
     if (result.truncated && reply) reply += t('\n\n(…cut off, ask me to continue)', '\n\n(…ข้อความถูกตัด พิมพ์ให้ตอบต่อได้เลย)');

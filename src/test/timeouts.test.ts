@@ -70,3 +70,13 @@ describe('A connection left hanging does not keep her silent', () => {
     warn.mockRestore();
   });
 });
+
+describe('Slow replies are logged', () => {
+  it('says how long, how many AI calls by which route, and which tools, without the message', async () => {
+    const { slowTurnLine } = await import('../agent');
+    expect(slowTurnLine('telegram:1', 10_000, 0, ['vertex'], [])).toBeNull();
+    expect(slowTurnLine('telegram:1', 300_000, 2_000, ['vertex', 'vertex', 'key'], ['money_insights 0.4 s', 'subscription_set 1.6 s'])).toBe(
+      'Agent: slow reply in telegram:1: 300 s (AI 298 s over 3 call(s): vertex 2, key 1; tools 2 s: money_insights 0.4 s, subscription_set 1.6 s)',
+    );
+  });
+});
