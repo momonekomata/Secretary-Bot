@@ -23,6 +23,7 @@ import { editCharacter, findSection, formatCharacter, type CharacterEdit } from 
 import type { Picture } from './pictures';
 import type { WebApp } from './webapp';
 import { dueLessons, findLessons, formatLessons, quizPrompt, today as lessonDay } from './lessons';
+import { accountLine, accountsLine, accountStatuses, cleanAccountName, findAccount, sameAccount, setAccount } from './accounts';
 import { FILE_ASK, UserFacingError } from './documents';
 import { foodLine } from './fooddb';
 import { cleanLoan, findLoan, loanLine, loanStatus, setLoan } from './loans';
@@ -582,6 +583,10 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
             '/budget loan Car loan 12500 due 15 [owed 380000] [until 2029-06] [remind 3]: a loan, for instalment reminders · /budget loans · /budget loan Car loan off',
             '/budget loan ผ่อนรถ 12500 due 15 [owed 380000] [until 2029-06] [remind 3]: เงินกู้ เพื่อเตือนค่างวด · /budget loans · /budget loan ผ่อนรถ off',
           ),
+          t(
+            '/budget account ttb x1234 52300: what\'s in an account now, to track it · /budget accounts · /budget account ttb x1234 off',
+            '/budget account ttb x1234 52300: ยอดเงินในบัญชีตอนนี้ เพื่อติดตาม · /budget accounts · /budget account ttb x1234 off',
+          ),
           hasGmail
             ? t(
                 '/budget scan: read receipts, card alerts, bills and salary from your email (/budget scan 90 for 90 days)',
@@ -677,6 +682,28 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
           setLoan(store, chatKey, loan.name, loan);
           const today = localDay(now, tz);
           return view(`✅ ${loanLine(loanStatus(store.money(chatKey), loan, today), today)}\n${t(`I'll remind you ${loan.remindDays ?? 3} day(s) before each due date until a payment for it is logged.`, `จะเตือนล่วงหน้า ${loan.remindDays ?? 3} วันก่อนครบกำหนดทุกเดือน จนกว่าจะมีการจ่ายที่บันทึกไว้`)}`);
+        }
+        if (word === 'account') {
+          // /budget account <name> <balance> · /budget account <name> off
+          const text = rest.join(' ');
+          const off = /^(.+?)\s+(off|remove|delete|ลบ)$/i.exec(text);
+          if (off) {
+            const old = findAccount(store.budget(chatKey).accounts, off[1]);
+            if (!old) return { text: t(`No tracked account "${off[1]}". See /budget accounts.`, `ไม่มีบัญชี "${off[1]}" ดูได้ที่ /budget accounts`) };
+            setAccount(store, chatKey, old.name, null, now);
+            return view(t(`✅ Stopped tracking ${old.name}.`, `✅ เลิกติดตาม ${old.name} แล้ว`));
+          }
+          const m = /^(.+?)\s+(-?[\d,]+(?:\.\d+)?)$/.exec(text);
+          const name = m ? cleanAccountName(m[1]) : null;
+          if (!m || !name) return { text: t('Usage: /budget account ttb x1234 52300 (what\'s in it now) · /budget account ttb x1234 off', 'วิธีใช้: /budget account ttb x1234 52300 (ยอดเงินตอนนี้) · /budget account ttb x1234 off') };
+          const note = setAccount(store, chatKey, name, Number(m[2].replace(/,/g, '')), now);
+          const s = accountStatuses(store, chatKey).find((x) => sameAccount(x.account.name, name))!;
+          return view([`✅ ${accountLine(s, tz)}`, note, t('Transactions logged from or into it now move its balance.', 'รายการที่บันทึกเข้าหรือออกจากบัญชีนี้จะปรับยอดให้อัตโนมัติ')].filter(Boolean).join('\n'));
+        }
+        if (word === 'accounts') {
+          const all = accountStatuses(store, chatKey);
+          if (!all.length) return view(t('🏦 No accounts tracked yet. Tell me what\'s in one ("ttb has 52,300") or: /budget account ttb x1234 52300', '🏦 ยังไม่ได้ติดตามบัญชีไหน บอกยอดเงินมาได้เลย ("ttb มี 52,300") หรือ: /budget account ttb x1234 52300'));
+          return view([accountsLine(store, chatKey)!, ...all.map((s) => `• ${accountLine(s, tz).replace(/^🏦 /, '')}`)].join('\n'));
         }
         if (word === 'loans') {
           const today = localDay(now, tz);

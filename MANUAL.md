@@ -117,6 +117,7 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | `/budget paid 12 card KTC x1234` | How it was paid: `card` (and which card), `bank`, `wallet` or `cash` |
 | `/budget cards` | What's on each credit card since its last bill payment |
 | `/budget loan Car loan 12500 due 15 owed 380000 until 2029-06` | Save a loan for instalment reminders (`owed`, `until` and `remind 5` are optional); `/budget loans` lists them, `/budget loan Car loan off` forgets one |
+| `/budget account ttb x1234 52300` | Track what's in an account (bank, e-wallet or cash); `/budget accounts` lists them, `/budget account ttb x1234 off` stops tracking one |
 | `/budget card KTC x1234 statement 5 due 25` | A card's statement and due days, for bill reminders (`remind 5` to start 5 days before; `/budget card KTC off` forgets them) |
 | `/budget remove 12` | Delete a transaction |
 | `/budget scan [days]` | Read receipts, card alerts, bills and salary from Gmail (default 30 days) |
@@ -375,6 +376,15 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
   any time from your statement ("the car loan is at ฿351,200 now").
 - `/budget`, `/budget loans` and the app show each loan's instalment, whether this month's is paid, due soon or overdue,
   and what's left. In the app, a loan payment's menu says which loan it paid.
+
+### 9.3c Account balances
+Tell Runa what's in an account and she keeps track of it: "my ttb account has 52,300", "TrueMoney 850", "I have 1,200 cash".
+- From then on, every transaction logged **from** that account lowers it and every one **into** it raises it: spending and bills paid from it, salary and refunds into it, and card bills paid from it. A move between your own accounts lowers one and raises the other. Credit card purchases don't touch a bank account (the card bill does, when you pay it).
+- Accounts are matched by the last digits on the slip ("xxx-x-x1234-x" is "ttb x1234"), or by the bank or wallet name. "Cash" follows everything paid in cash.
+- **When a slip, alert or email shows the balance left** (ยอดคงเหลือ), she takes it as the new balance, so the tracking corrects itself.
+- **Tell her the balance again any time** to correct it: she says how far the log was off, i.e. spending, fees or income that was never logged.
+- `/budget` and her money summaries show what's in each account and the total; `/budget accounts` lists them, `/budget account ttb x1234 52300` sets one, `/budget account ttb x1234 off` stops tracking it. In the app: Money → 🏦 Accounts.
+- The balances are worked out from what's logged, so they're only as complete as the log.
 
 ### 9.4 From your email
 - `/budget scan` (or `/budget scan 90`) reads Gmail for:

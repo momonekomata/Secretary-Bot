@@ -1160,3 +1160,8 @@ pre.status {
 .crop input[type='range'] {
   width: 100%;
 }
+
+/* A form opened inside a list row (edit an account, a loan, a card's dates) takes the row's full width. */
+.list li > form {
+  flex-basis: 100%;
+}

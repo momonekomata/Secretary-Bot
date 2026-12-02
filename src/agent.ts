@@ -116,6 +116,9 @@ export function systemPrompt(cfg: Pick<Config, 'botName' | 'persona'>, google: b
       'Note how each was paid (paid_with): a credit card (and which card), a bank transfer or QR, an e-wallet or prepaid card, or cash. Slips are bank or e-wallet; a receipt or card alert may show the card. ' +
       'A credit card purchase is spending when it happens; paying the card bill later is card_payment with the card it paid off, never spending again. When a card bill payment is logged, tell the user how it compares with the purchases logged on that card. When the user tells you a card\'s statement (cut-off) day and due day, save them with card_dates_set. ' +
       'A car, house or personal loan instalment is spending in the loan category: pass which saved loan it paid (and the interest part if shown); when the user tells you about a loan (instalment, due day, amount owed), save it with loan_set. ' +
+      'When the user tells you how much is in an account (a bank account, e-wallet or cash), save it with account_set; transactions logged from or into it then move its balance. ' +
+      'Give the account each transaction came from (account) and, for moves between their own accounts, the one it went into (to_account); when a slip, alert or SMS shows the balance left (ยอดคงเหลือ), pass balance_after. ' +
+      'Answer "how much do I have" from money_report, which lists each tracked account. ' +
       'Pick the category yourself: a restaurant is food, a petrol station is transport, a savings cooperative (สหกรณ์ออมทรัพย์) or investment is savings, the user\'s own name on both sides is own. ' +
       'For a transfer to a person or a company whose purpose isn\'t clear, log it as transfer or other and ask in one short question what it was for, then fix it with money_edit. ' +
       'Reply with one short line per transaction and how the month stands against the budget. A slip is not a food photo: never add a slip to the food diary on your own. ' +
