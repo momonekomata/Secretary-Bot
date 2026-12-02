@@ -9,7 +9,8 @@ import { bodyNumbers, totals as foodTotals } from './health';
 import { lang, t } from './i18n';
 import { dueLessons, quizPrompt } from './lessons';
 import { cleanLoan, findLoan, loanStatus, setLoan } from './loans';
-import { byMethod, cardBalances, cardOf, cleanCardInfo, setCardInfo, CATEGORY_KEYS, findMethod, flowOf, labelOf, methodLabel, methodOf, PAY_METHOD_KEYS, periodOf, totals as moneyTotals } from './money';
+import { findSubscriptions, monthSummary } from './insights';
+import { byMethod, cardBalances, cardOf, cleanCardInfo, cleanPayeeLimit, payeeSpent, setCardInfo, setPayeeLimit, CATEGORY_KEYS, findMethod, flowOf, labelOf, methodLabel, methodOf, PAY_METHOD_KEYS, periodOf, totals as moneyTotals } from './money';
 import type { Pictures } from './pictures';
 import { DEFAULT_NAG_MINUTES, DEFAULT_STOP_AT, isDoneOn, markDone } from './reminders';
 import type { Store } from './store';
@@ -592,6 +593,8 @@ export function apiRoutes(deps: ApiDeps): Route[] {
               loans: back === 0 ? (budget.loans ?? []).map((l) => { const s = loanStatus(all, l, today); return { name: l.name, lender: l.lender ?? null, payment: l.payment, dueDay: l.dueDay, end: l.end ?? null, remindDays: l.remindDays ?? 3, due: s.due, paid: s.paid, owed: s.owed, left: s.left, leftEstimated: s.leftEstimated, done: s.done }; }) : [],
               loanNames: (budget.loans ?? []).map((l) => l.name),
               accounts: back === 0 ? accountStatuses(store, user.chatKey).map((s) => ({ name: s.account.name, balance: s.balance, told: s.told, toldAt: s.toldAt, moves: s.moves })) : [],
+              payees: (budget.payees ?? []).map((x) => ({ name: x.name, words: x.words, limit: x.limit, spent: Math.round(payeeSpent(inPeriod, x)) })),
+              subscriptions: back === 0 ? findSubscriptions(all, today) : [],
               cards: back === 0 ? cardBalances(all, budget.cards, localClock(at, tz).day).map((c) => ({ ...c, spent: Math.round(c.spent) })) : [],
               daily,
               txns: inPeriod
@@ -666,6 +669,31 @@ export function apiRoutes(deps: ApiDeps): Route[] {
           if (String(body.balance ?? '').trim() === '' || !Number.isFinite(balance) || Math.abs(balance) > 10_000_000_000) throw new HttpError(400, t('Give the balance in THB', 'ใส่ยอดเงินเป็นบาท'));
           const note = setAccount(store, user.chatKey, name, balance, now());
           return { json: { ok: true, note } };
+        },
+      },
+      {
+        // A monthly limit at some shops; limit null removes the one with that name.
+        method: 'PUT',
+        path: '/payee-limits',
+        run: ({ user, body }) => {
+          const name = String(body.name ?? '').trim().slice(0, 60);
+          if (!name) throw new HttpError(400, t('Which shop?', 'ร้านไหน?'));
+          if (body.limit === null) {
+            setPayeeLimit(store, user.chatKey, name, null);
+            return { json: { ok: true } };
+          }
+          const limit = cleanPayeeLimit(String(body.words ?? '') || name, body.limit, name);
+          if (!limit) throw new HttpError(400, t('Give the shop names and a monthly limit in THB', 'ใส่ชื่อร้านและวงเงินต่อเดือนเป็นบาท'));
+          setPayeeLimit(store, user.chatKey, limit.name, limit);
+          return { json: { ok: true } };
+        },
+      },
+      {
+        method: 'GET',
+        path: '/money/summary',
+        run: ({ user, query }) => {
+          const back = Math.max(1, Math.min(24, Number(query.get('back')) || 1));
+          return { json: { text: monthSummary(store, user.chatKey, now(), tz, back) ?? t('Nothing logged that month.', 'เดือนนั้นไม่มีรายการที่บันทึกไว้') } };
         },
       },
       {

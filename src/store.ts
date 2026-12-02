@@ -117,7 +117,14 @@ export interface Budget {
   /** Day the budget month starts (e.g. 25 for payday). Default 1. */
   startDay?: number;
   /** Credit cards' statement and due days (days of the month), and how many days ahead to remind (default 3). */
-  cards?: { name: string; statementDay: number; dueDay: number; remindDays?: number }[];
+  cards?: {
+    name: string;
+    statementDay: number;
+    dueDay: number;
+    remindDays?: number;
+    /** The latest statement read from the bank: the day it closed, its total, when it's due, and the minimum to pay. */
+    statement?: { closed: string; total: number; due: string; minimum?: number };
+  }[];
   /**
    * Loans paid in monthly instalments: the instalment, its due day, and optionally the lender, the amount still owed
    * (as of balanceAt, an ISO instant: payments logged after it come off), the last month (YYYY-MM) and reminder days.
@@ -125,6 +132,8 @@ export interface Budget {
   loans?: { name: string; payment: number; dueDay: number; lender?: string; balance?: number; balanceAt?: string; end?: string; remindDays?: number }[];
   /** Bank accounts, e-wallets and cash: what was in each at a time; logged transactions since move it (see accounts.ts). */
   accounts?: { name: string; balance: number; balanceAt: string }[];
+  /** Monthly limits on what's paid to some shops or services (e.g. game top-ups): any of `words` in the payee or note. */
+  payees?: { name: string; words: string[]; limit: number }[];
 }
 
 /** A food in the user's own database (by barcode, from a nutrition label, or corrected by the user). */

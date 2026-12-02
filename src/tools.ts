@@ -13,7 +13,9 @@ import { usdaLine, usdaSearch } from './nutrition';
 import { fetchThaiFcd, saveThaiFcd, thaiFcdRef } from './thaifcd';
 import { cleanLoan, findLoan, loanLine, loanPaymentNote, loanStatus, setLoan } from './loans';
 import { accountLine, accountsLine, accountStatuses, cleanAccountName, findAccount, sameAccount, setAccount, touchedAccounts } from './accounts';
-import { budgetAlerts, cardPaymentCheck, cleanCardInfo, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, newBatch, sumNumbers, report, scanEmail, scanSummary, txnLine } from './money';
+import { monthSummary, subscriptionsText } from './insights';
+import { anchorFromStatement, checkStatement, saveCardStatement, type StatementInput } from './statements';
+import { budgetAlerts, cardPaymentCheck, cleanCardInfo, cleanPayeeLimit, payeeSpent, periodOf, setPayeeLimit, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, newBatch, sumNumbers, report, scanEmail, scanSummary, txnLine } from './money';
 import { fetchNews, formatNews } from './news';
 import type { City, Store, Txn } from './store';
 import { formatTime, localClock, localDay, parseHHMM, REPEATS, type Repeat } from './time';
@@ -393,6 +395,61 @@ const MONEY: ToolSpec[] = [
     parameters: obj({
       numbers: { type: 'array', items: { type: 'number' }, description: 'Every amount, one per row, in order: repeat an amount each time it appears.' },
     }),
+  },
+  {
+    name: 'payee_limit_set',
+    description:
+      'Set a monthly spending limit at some shops or services, e.g. "no more than 3000 a month on game top-ups at GameCo". The user is warned at 80% and when it is passed. ' +
+      'words are the names that appear in the payee (any of them counts); amount 0 removes the limit called name.',
+    parameters: obj({
+      name: str('What to call it, e.g. "Game top-ups".'),
+      words: strList('Payee names to count, as they appear in the log or on statements, e.g. ["GameCo", "GAMEPAY"].'),
+      amount: num('Monthly limit in THB; 0 removes it.'),
+    }),
+  },
+  {
+    name: 'money_insights',
+    description:
+      'subscriptions: charges that repeat every month or year (found from the log), with the next expected charge and the total per month. ' +
+      'month_summary: how a finished budget month went against the one before (totals, categories, biggest expenses, shop limits, accounts). Quote the figures as given.',
+    parameters: obj({
+      what: { type: 'string', enum: ['subscriptions', 'month_summary'], description: 'Which one.' },
+      months_back: int('month_summary: 1 = last month, 2 = the month before. Ignored for subscriptions.'),
+    }),
+  },
+  {
+    name: 'statement_check',
+    description:
+      'Check a bank or credit card statement against the log, after logging its rows with money_log. Give every row on it (not the previous balance, and on a card not the payments made to it). ' +
+      'Returns rows still not logged, logged entries that are not on the statement, and whether the statement total agrees with its rows. ' +
+      'For a card it saves the amount to pay and the due date, so the bill reminder asks for the right amount (and sets the card\'s statement and due days if they weren\'t set); ' +
+      'for a tracked bank account it sets the balance from the closing balance.',
+    parameters: obj(
+      {
+        kind: { type: 'string', enum: ['card', 'account'], description: 'card: a credit card statement; account: a bank or e-wallet statement.' },
+        name: str('The card or account as the user calls it, with its last digits when shown, e.g. "KTC x1234", "ttb x5678".'),
+        from: str('First day the statement covers, YYYY-MM-DD (Christian era).'),
+        to: str('Last day it covers (the statement or cut-off date), YYYY-MM-DD.'),
+        rows: {
+          type: 'array',
+          description: 'Every row, in order. Repeat identical rows.',
+          items: obj(
+            {
+              date: str('Transaction date, YYYY-MM-DD.'),
+              amount: num('Amount in THB, positive.'),
+              payee: str('Shop or description as printed.'),
+              credit: { type: 'boolean', description: 'true for money back (a refund to the card; a deposit or transfer in on a bank statement).' },
+            },
+            ['date', 'amount', 'payee'],
+          ),
+        },
+        total: num('Card: the amount to pay (new balance) on the statement; -1 if not shown or a bank statement.'),
+        due_date: str('Card: the payment due date, YYYY-MM-DD, or "".'),
+        minimum: num('Card: the minimum payment, or 0.'),
+        closing_balance: num('Bank account: the balance at the end of the statement; -1 if not shown or a card.'),
+      },
+      ['kind', 'name', 'from', 'to', 'rows'],
+    ),
   },
   {
     name: 'ai_cost',
@@ -1131,6 +1188,55 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
             list: a.list_transactions === true,
           }),
         );
+      }
+      case 'payee_limit_set': {
+        const name = String(a.name ?? '').trim();
+        const amount = Number(String(a.amount ?? '').replace(/[,฿]/g, ''));
+        if (amount === 0) {
+          const gone = setPayeeLimit(ctx.store, ctx.chatKey, name, null);
+          return gone ? ok(`Removed the ${gone.name} limit.`) : fail(`No limit called "${name}".`);
+        }
+        const words = (Array.isArray(a.words) ? a.words : []).map(String).join(', ');
+        const limit = cleanPayeeLimit(words || name, amount, name);
+        if (!limit) return fail('Give the payee names and a monthly amount above 0.');
+        setPayeeLimit(ctx.store, ctx.chatKey, limit.name, limit);
+        const p = periodOf(now, tz, ctx.store.budget(ctx.chatKey).startDay);
+        const spent = payeeSpent(ctx.store.money(ctx.chatKey).filter((x) => x.day >= p.from && x.day < p.to), limit);
+        return ok(`Saved: ${limit.name} (${limit.words.join(', ')}) limited to ${limit.limit} THB a month. This budget month so far: ${spent} THB. The user is warned at 80% and when it's passed.`);
+      }
+      case 'money_insights':
+        if (a.what === 'month_summary') return ok(monthSummary(ctx.store, ctx.chatKey, now, tz, Math.max(1, Math.min(24, Number(a.months_back) || 1))) ?? 'Nothing was logged that month.');
+        return ok(subscriptionsText(ctx.store.money(ctx.chatKey), now, tz));
+      case 'statement_check': {
+        const day = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? '')) ? String(v) : '');
+        const kind = a.kind === 'account' ? 'account' : 'card';
+        const name = cleanAccountName(a.name);
+        const from = day(a.from);
+        const to = day(a.to);
+        if (!name || !from || !to || from > to) return fail('Give the card or account name and the statement\'s first and last day (YYYY-MM-DD).');
+        const rows = (Array.isArray(a.rows) ? a.rows : []) as Record<string, unknown>[];
+        const items = rows.map((r) => ({ date: day(r.date), amount: Math.abs(Number(String(r.amount ?? '').replace(/,/g, ''))), payee: String(r.payee ?? '').slice(0, 120), credit: r.credit === true }));
+        const bad = items.filter((i) => !i.date || !(i.amount > 0));
+        if (!items.length || bad.length) return fail(`Give every row with a date (YYYY-MM-DD) and a positive amount${bad.length ? ` (${bad.length} row(s) lack one)` : ''}.`);
+        const n = (v: unknown) => {
+          const x = Number(String(v ?? '').replace(/,/g, ''));
+          return Number.isFinite(x) && x >= 0 ? x : undefined;
+        };
+        const input: StatementInput = {
+          kind,
+          name,
+          from,
+          to,
+          items,
+          total: kind === 'card' ? n(a.total) : undefined,
+          due: kind === 'card' ? day(a.due_date) || undefined : undefined,
+          minimum: kind === 'card' ? n(a.minimum) || undefined : undefined,
+          closingBalance: kind === 'account' ? n(a.closing_balance) : undefined,
+        };
+        const check = checkStatement(ctx.store, ctx.chatKey, input);
+        const notes = [saveCardStatement(ctx.store, ctx.chatKey, input), anchorFromStatement(ctx.store, ctx.chatKey, input, tz)].filter(Boolean);
+        const next = check.missing.length ? 'Log the NOT LOGGED rows with money_log now (from_file as before), unless they are payments to the card or the previous balance.' : '';
+        return ok([...check.lines, ...notes, next].filter(Boolean).join('\n'));
       }
       case 'ai_cost':
         return ctx.aiCost ? ok(await ctx.aiCost(a.bill === true)) : fail('Cost reports are not available here.');

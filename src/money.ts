@@ -244,6 +244,8 @@ export interface CardBill {
   /** Purchases since it closed: they go on the next statement. */
   next: number;
   nextCount: number;
+  /** What the bank's statement says (when it was read): the amount to pay and the minimum. */
+  stated?: { total: number; minimum?: number };
 }
 
 export interface CardBalance {
@@ -262,23 +264,26 @@ export interface CardBalance {
 const isCardPayment = (x: Txn) => x.category === 'card_payment' && !x.currency;
 
 /** The purchases on a card (and refunds to it) for which `keep` holds. */
-function cardSpend(txns: Txn[], card: string, keep: (x: Txn) => boolean): Txn[] {
+export function cardSpend(txns: Txn[], card: string, keep: (x: Txn) => boolean): Txn[] {
   return txns.filter((x) => {
     if (x.currency || !keep(x)) return false;
     const c = cardOf(x) ?? (x.category === 'refund' && x.card ? x.card : null);
     return !!c && x.category !== 'card_payment' && (flowOf(x.category) === 'out' || x.category === 'refund') && sameCard(c, card);
   });
 }
-const net = (txns: Txn[]) => Math.round(txns.reduce((n, x) => n + (x.category === 'refund' ? -x.amount : x.amount), 0) * 100) / 100;
+export const net = (txns: Txn[]) => Math.round(txns.reduce((n, x) => n + (x.category === 'refund' ? -x.amount : x.amount), 0) * 100) / 100;
 const paymentsFor = (txns: Txn[], card: string) => txns.filter((x) => isCardPayment(x) && x.card && sameCard(x.card, card));
 
 /** The latest statement of a card with its dates set, as of `today`. */
 export function cardBill(txns: Txn[], info: CardInfo, today: string): CardBill {
   const s = statementDates(info, today);
+  // The bank's own statement for this cycle (its closing day may move a little for weekends and holidays).
+  const st = info.statement && Math.abs(daysBetween(info.statement.closed, s.closed)) <= 3 ? info.statement : null;
+  if (st) Object.assign(s, { closed: st.closed, due: st.due });
   const on = cardSpend(txns, info.name, (x) => x.day >= s.opened && x.day <= s.closed);
   const next = cardSpend(txns, info.name, (x) => x.day > s.closed);
   const paid = paymentsFor(txns, info.name).filter((x) => x.day > s.closed);
-  return { ...s, amount: net(on), count: on.length, paid: net(paid), next: net(next), nextCount: next.length };
+  return { ...s, amount: net(on), count: on.length, paid: net(paid), next: net(next), nextCount: next.length, ...(st ? { stated: { total: st.total, ...(st.minimum ? { minimum: st.minimum } : {}) } } : {}) };
 }
 
 /**
@@ -327,6 +332,12 @@ export function cardPaymentCheck(txns: Txn[], payment: Txn, infos: CardInfo[] = 
     const paid = Math.round((payment.amount + net(earlier)) * 100) / 100;
     const logged = net(on);
     const head = `${info.name} statement ${s.opened} to ${s.closed} (due ${s.due}): purchases logged ${baht(logged)} (${on.length}). Paid ${baht(paid)}${earlier.length ? ` including ${baht(net(earlier))} paid earlier` : ''}.`;
+    const st = info.statement && Math.abs(daysBetween(info.statement.closed, s.closed)) <= 3 ? info.statement : null;
+    if (st) {
+      const left = Math.round((st.total - paid) * 100) / 100;
+      const verdict = Math.abs(left) < 1 ? 'It pays the statement in full.' : left > 0 ? `${baht(left)} of it is still to pay by ${st.due}.` : `That's ${baht(-left)} more than the statement asked for (it goes toward the next one).`;
+      return `${head} The bank's statement asked for ${baht(st.total)}: ${verdict}${Math.abs(st.total - logged) >= 1 ? ` (The logged purchases differ from the statement by ${baht(Math.abs(Math.round((st.total - logged) * 100) / 100))}: a carried-over balance, interest, fees or unlogged purchases.)` : ''}`;
+    }
     if (!on.length) return `${head} Nothing was logged on that statement, so the bill can't be checked.`;
     const diff = Math.round((paid - logged) * 100) / 100;
     if (Math.abs(diff) < 1) return `${head} It matches.`;
@@ -358,17 +369,23 @@ const shortDay = (day: string) => {
 export function billLine(c: CardBalance, today: string): string {
   const b = c.bill!;
   const left = daysBetween(today, b.due);
+  const owed = b.stated ? Math.round((b.stated.total - b.paid) * 100) / 100 : 0;
   const status =
-    b.paid > 0
+    b.paid > 0 && b.stated && owed >= 1
+      ? t(`paid ${baht(Math.round(b.paid))}, ${baht(owed)} still to pay`, `จ่ายแล้ว ${baht(Math.round(b.paid))} ยังเหลือ ${baht(owed)}`)
+      : b.paid > 0
       ? t(`paid ${baht(Math.round(b.paid))} ✅`, `จ่ายแล้ว ${baht(Math.round(b.paid))} ✅`)
       : left < 0
         ? t(`⚠️ overdue, no payment logged`, `⚠️ เลยกำหนด ยังไม่มีการจ่ายที่บันทึกไว้`)
         : left === 0
           ? t('due today', 'ครบกำหนดวันนี้')
           : t(`due in ${left} day(s)`, `อีก ${left} วันครบกำหนด`);
+  const amount = b.stated
+    ? t(`${baht(b.stated.total)} on the bank's statement (logged ${baht(Math.round(b.amount))}, ${b.count})`, `${baht(b.stated.total)} ตามใบแจ้งยอด (บันทึกไว้ ${baht(Math.round(b.amount))}, ${b.count} รายการ)`)
+    : t(`${baht(Math.round(b.amount))} (${b.count})`, `${baht(Math.round(b.amount))} (${b.count} รายการ)`);
   return t(
-    `💳 ${c.name}: statement to ${shortDay(b.closed)} ${baht(Math.round(b.amount))} (${b.count}), due ${shortDay(b.due)}: ${status}. Next statement so far ${baht(Math.round(b.next))}.`,
-    `💳 ${c.name}: รอบตัดถึง ${shortDay(b.closed)} ${baht(Math.round(b.amount))} (${b.count} รายการ) ครบกำหนด ${shortDay(b.due)}: ${status} · รอบถัดไปตอนนี้ ${baht(Math.round(b.next))}`,
+    `💳 ${c.name}: statement to ${shortDay(b.closed)} ${amount}, due ${shortDay(b.due)}: ${status}. Next statement so far ${baht(Math.round(b.next))}.`,
+    `💳 ${c.name}: รอบตัดถึง ${shortDay(b.closed)} ${amount} ครบกำหนด ${shortDay(b.due)}: ${status} · รอบถัดไปตอนนี้ ${baht(Math.round(b.next))}`,
   );
 }
 
@@ -383,14 +400,21 @@ export function cardDueReminders(store: Store, chatKey: string, now: Date, timeZ
   const out: string[] = [];
   for (const info of infos) {
     const b = cardBill(store.money(chatKey), info, today);
-    if (b.amount <= 0 || b.paid > 0) continue;
+    const owed = b.stated ? Math.round((b.stated.total - b.paid) * 100) / 100 : b.paid > 0 ? 0 : b.amount;
+    if (owed < 1 || (!b.stated && b.amount <= 0)) continue;
     const left = daysBetween(today, b.due);
     if (left > (info.remindDays ?? DEFAULT_REMIND_DAYS) || left < -7) continue;
     const when = left > 0 ? t(`is due in ${left} day(s), on ${shortDay(b.due)}`, `จะครบกำหนดในอีก ${left} วัน (${shortDay(b.due)})`) : left === 0 ? t('is due today', 'ครบกำหนดวันนี้') : t(`was due on ${shortDay(b.due)}: no payment logged yet`, `เลยกำหนดเมื่อ ${shortDay(b.due)} แล้ว ยังไม่มีการจ่ายที่บันทึกไว้`);
+    const what = b.stated
+      ? t(
+          `The statement to ${shortDay(b.closed)} asks for ${baht(b.stated.total)}${b.stated.minimum ? ` (minimum ${baht(b.stated.minimum)})` : ''}${b.paid > 0 ? `; ${baht(b.paid)} paid so far, ${baht(owed)} left` : ''}.`,
+          `ใบแจ้งยอดรอบตัดถึง ${shortDay(b.closed)} เรียกเก็บ ${baht(b.stated.total)}${b.stated.minimum ? ` (ขั้นต่ำ ${baht(b.stated.minimum)})` : ''}${b.paid > 0 ? ` · จ่ายแล้ว ${baht(b.paid)} เหลือ ${baht(owed)}` : ''}`,
+        )
+      : t(`Purchases logged on the statement to ${shortDay(b.closed)}: ${baht(b.amount)} (${b.count}).`, `รายการในรอบตัดถึง ${shortDay(b.closed)}: ${baht(b.amount)} (${b.count} รายการ)`);
     out.push(
       t(
-        `${left < 0 ? '⚠️' : '💳'} The ${info.name} bill ${when}. Purchases logged on the statement to ${shortDay(b.closed)}: ${baht(b.amount)} (${b.count}). Tell me when you've paid it ("paid the ${info.name} bill").`,
-        `${left < 0 ? '⚠️' : '💳'} บิลบัตร ${info.name} ${when} รายการในรอบตัดถึง ${shortDay(b.closed)}: ${baht(b.amount)} (${b.count} รายการ) จ่ายแล้วบอกได้เลย ("จ่ายบิล ${info.name} แล้ว")`,
+        `${left < 0 ? '⚠️' : '💳'} The ${info.name} bill ${when}. ${what} Tell me when you've paid it ("paid the ${info.name} bill").`,
+        `${left < 0 ? '⚠️' : '💳'} บิลบัตร ${info.name} ${when} ${what} จ่ายแล้วบอกได้เลย ("จ่ายบิล ${info.name} แล้ว")`,
       ),
     );
   }
@@ -632,6 +656,41 @@ export function mentions(x: Txn, text: string): boolean {
   return !!want && [x.payee, x.note ?? ''].some((s) => norm(s).includes(want));
 }
 
+// --- limits on what's paid to some shops or services ---
+
+export type PayeeLimit = NonNullable<Budget['payees']>[number];
+
+/** Spending (not bill payments or transfers between own accounts) at one of the limit's shops. */
+export const payeeMatch = (x: Txn, p: PayeeLimit) => !x.currency && flowOf(x.category) === 'out' && p.words.some((w) => mentions(x, w));
+export const payeeSpent = (txns: Txn[], p: PayeeLimit) => Math.round(txns.filter((x) => payeeMatch(x, p)).reduce((n, x) => n + x.amount, 0) * 100) / 100;
+
+/** A limit from "GameCo, GAMEPAY" and an amount: the first name is what it's called. Null if not usable. */
+export function cleanPayeeLimit(names: string, limit: unknown, label?: string): PayeeLimit | null {
+  const words = [...new Set(names.split(/[,/|]+|\s+(?:or|หรือ)\s+/i).map((w) => w.trim().replace(/\s+/g, ' ').slice(0, 60)).filter((w) => w.replace(/[\s.,'’-]+/g, '').length >= 2))].slice(0, 10);
+  const amount = Math.round(Number(String(limit ?? '').replace(/[,฿]/g, '')) * 100) / 100;
+  if (!words.length || !(amount > 0)) return null;
+  return { name: (label?.trim().slice(0, 60) || words[0]), words, limit: amount };
+}
+
+const samePayeeLimit = (a: PayeeLimit, name: string) => a.name.toLowerCase() === name.trim().toLowerCase() || a.words.some((w) => w.toLowerCase() === name.trim().toLowerCase());
+
+/** Sets a limit (replacing one with the same name), or with null removes the one called `name`. Returns the one removed. */
+export function setPayeeLimit(store: Store, chatKey: string, name: string, limit: PayeeLimit | null): PayeeLimit | undefined {
+  const all = store.budget(chatKey).payees ?? [];
+  const old = all.find((p) => samePayeeLimit(p, limit?.name ?? name));
+  const rest = all.filter((p) => p !== old);
+  store.updateBudget(chatKey, { payees: limit ? [...rest, limit] : rest.length ? rest : undefined });
+  return old;
+}
+
+/** "🎯 GameCo ฿2,400 / ฿3,000 (80%)" for each limit, for the month's transactions. */
+export function payeeLines(txns: Txn[], limits: PayeeLimit[] = []): string[] {
+  return limits.map((p) => {
+    const spent = payeeSpent(txns, p);
+    return `🎯 ${p.name}${p.words.length > 1 ? ` (${p.words.join(', ')})` : ''} ${baht(Math.round(spent))} / ${baht(p.limit)} (${pct(spent, p.limit)}%)${spent > p.limit ? ' ⚠️' : ''}`;
+  });
+}
+
 /**
  * The exact sum of a filtered list, counted here rather than by the AI: the count, the total, and the total per day
  * (with how many on each day), so "how much did I top up at X" is answered from the log, not from memory.
@@ -712,6 +771,7 @@ export function report(
     lines.push(`• ${labelOf(cat)} ${baht(Math.round(amount))}${limit ? ` / ${baht(limit)} (${pct(amount, limit)}%)${amount > limit ? ' ⚠️' : ''}` : ''}`);
   }
   for (const [cat, limit] of Object.entries(budget.categories ?? {})) if (!sum.byCategory[cat] && !filtered) lines.push(`• ${labelOf(cat)} ฿0 / ${baht(limit)}`);
+  if (!filtered) lines.push(...payeeLines(txns, budget.payees));
   if (!filtered) lines.push(...methodLines(txns, current ? store.money(chatKey) : [], budget.cards, today));
   if (!filtered && current) for (const l of budget.loans ?? []) lines.push(loanLine(loanStatus(store.money(chatKey), l, today), today));
   const inAccounts = !filtered && current ? accountsLine(store, chatKey) : null;
@@ -740,20 +800,31 @@ function nextDay(day: string): string {
 /** Budget warnings at 80% and 100%, each sent once per budget month. */
 export function budgetAlerts(store: Store, chatKey: string, now: Date, timeZone: string): string[] {
   const budget = store.budget(chatKey);
-  const limits: [string, number][] = [...(budget.monthly ? [['total', budget.monthly] as [string, number]] : []), ...Object.entries(budget.categories ?? {})];
+  const payees = budget.payees ?? [];
+  const limits: [string, number][] = [
+    ...(budget.monthly ? [['total', budget.monthly] as [string, number]] : []),
+    ...Object.entries(budget.categories ?? {}),
+    ...payees.map((p) => [`payee:${p.name.toLowerCase()}`, p.limit] as [string, number]),
+  ];
   if (!limits.length) return [];
   const p = periodOf(now, timeZone, budget.startDay);
-  const sum = totals(store.money(chatKey).filter((t) => t.day >= p.from && t.day < p.to));
+  const inPeriod = store.money(chatKey).filter((t) => t.day >= p.from && t.day < p.to);
+  const sum = totals(inPeriod);
   const out: string[] = [];
   for (const [cat, limit] of limits) {
-    const spent = cat === 'total' ? sum.spent : sum.byCategory[cat] ?? 0;
+    const payee = cat.startsWith('payee:') ? payees.find((x) => `payee:${x.name.toLowerCase()}` === cat) : undefined;
+    const spent = payee ? payeeSpent(inPeriod, payee) : cat === 'total' ? sum.spent : sum.byCategory[cat] ?? 0;
     const level = spent >= limit ? 100 : spent >= limit * 0.8 ? 80 : 0;
     if (!level) continue;
     const key = `budget:${chatKey}:${cat}:${level}`;
     if (store.ranOn(key) === p.from) continue;
     store.markRan(key, p.from);
     if (level === 100) store.markRan(`budget:${chatKey}:${cat}:80`, p.from);
-    const name = cat === 'total' ? t('your monthly budget', 'งบรายเดือน') : t(`the ${labelOf(cat)} budget`, `งบหมวด ${labelOf(cat)}`);
+    const name = payee
+      ? t(`your ${payee.name} limit`, `วงเงิน ${payee.name}`)
+      : cat === 'total'
+        ? t('your monthly budget', 'งบรายเดือน')
+        : t(`the ${labelOf(cat)} budget`, `งบหมวด ${labelOf(cat)}`);
     const amounts = t(`${baht(Math.round(spent))} of ${baht(limit)}.`, `${baht(Math.round(spent))} จาก ${baht(limit)}`);
     out.push(level === 100 ? t(`🚨 You've gone over ${name}: ${amounts}`, `🚨 ใช้เกิน${name}แล้ว: ${amounts}`) : t(`⚠️ You've used ${pct(spent, limit)}% of ${name}: ${amounts}`, `⚠️ ใช้${name}ไปแล้ว ${pct(spent, limit)}%: ${amounts}`));
   }

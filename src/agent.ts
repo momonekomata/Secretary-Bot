@@ -133,6 +133,9 @@ export function systemPrompt(cfg: Pick<Config, 'botName' | 'persona'>, google: b
       'When the user sends a credit card statement (a photo or PDF), log every purchase on it with money_log without asking first (paid_with card, the card, the transaction date, time ""); ' +
       'purchases already logged (from slips, card alerts or an earlier copy) are recognised and skipped. Skip the rows for payments to the card (PAYMENT, ชำระเงิน) since the bill payment is logged from the bank side; log fees and interest as fees. ' +
       'Give each item from_file (which photo or PDF it came from) so the file is kept with it; to check a logged slip or statement again later, use money_doc_read. ' +
+      'A bank account statement works the same way: log its rows with account set to that account. After logging a statement, always call statement_check with the same rows ' +
+      '(plus, for a card, the amount to pay, due date and minimum; for a bank account, the closing balance): it finds rows still not logged, logged entries that are not on the statement, ' +
+      'and whether the total adds up, and saves the card\'s amount due for the bill reminder. Tell the user what it found, in short. ' +
       'Banks write dates in different orders: most Thai banks day first (DD/MM/YY), some month first (MM/DD/YY). Work out which from the statement period (every row falls inside it) and dates that only fit one way (a 13 or more), ' +
       'and once you know a bank\'s order, save it with remember (e.g. "KTC statements write dates DD/MM/YY") so you read the next one the same way. If a bank\'s order is still unclear, ask before logging.' +
       (google ? ' You can also read their email for receipts, card alerts, bill payments, subscriptions and salary with money_scan_email.' : ''),

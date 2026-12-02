@@ -28,7 +28,8 @@ import { FILE_ASK, UserFacingError } from './documents';
 import { foodLine } from './fooddb';
 import { cleanLoan, findLoan, loanLine, loanStatus, setLoan } from './loans';
 import { NO_VERTEX, cleanTable } from './cloudbill';
-import { baht, billLine, budgetAlerts, cardBalances, cleanCardInfo, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, report, scanEmail, scanSummary, txnLine } from './money';
+import { baht, billLine, budgetAlerts, cardBalances, cleanCardInfo, cleanPayeeLimit, payeeLines, payeeSpent, periodOf, setCardInfo, setPayeeLimit, CATEGORY_KEYS, findCategory, findMethod, report, scanEmail, scanSummary, txnLine } from './money';
+import { monthSummary, subscriptionsText } from './insights';
 import { formatReport, healthImport, importFromDrive } from './samsungexport';
 import type { LimitScope, Store } from './store';
 import { geocode } from './weather';
@@ -543,6 +544,8 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
         }
         return { text: exp.summary, file: { name: exp.name, data: exp.data } };
       }
+      case '/subscriptions':
+        return { text: subscriptionsText(store.money(chatKey), now, cfg.timezone) };
       case '/budget':
       case '/money': {
         const tz = cfg.timezone;
@@ -584,6 +587,11 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
             '/budget loan Car loan 12500 due 15 [owed 380000] [until 2029-06] [remind 3]: a loan, for instalment reminders · /budget loans · /budget loan Car loan off',
             '/budget loan ผ่อนรถ 12500 due 15 [owed 380000] [until 2029-06] [remind 3]: เงินกู้ เพื่อเตือนค่างวด · /budget loans · /budget loan ผ่อนรถ off',
           ),
+          t(
+            '/budget payee GameCo, GAMEPAY 3000: a monthly limit at some shops · /budget payees · /budget payee GameCo off',
+            '/budget payee GameCo, GAMEPAY 3000: วงเงินต่อเดือนสำหรับบางร้าน · /budget payees · /budget payee GameCo off',
+          ),
+          t('/budget month: last month\'s summary (/budget month 2 for the one before) · /subscriptions: charges that repeat', '/budget month: สรุปเดือนที่แล้ว (/budget month 2 สำหรับเดือนก่อนหน้า) · /subscriptions: รายการที่เรียกเก็บซ้ำ'),
           t(
             '/budget account ttb x1234 52300: what\'s in an account now, to track it · /budget accounts · /budget account ttb x1234 off',
             '/budget account ttb x1234 52300: ยอดเงินในบัญชีตอนนี้ เพื่อติดตาม · /budget accounts · /budget account ttb x1234 off',
@@ -701,6 +709,43 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
           const s = accountStatuses(store, chatKey).find((x) => sameAccount(x.account.name, name))!;
           return view([`✅ ${accountLine(s, tz)}`, note, t('Transactions logged from or into it now move its balance.', 'รายการที่บันทึกเข้าหรือออกจากบัญชีนี้จะปรับยอดให้อัตโนมัติ')].filter(Boolean).join('\n'));
         }
+        if (word === 'payee' || word === 'shop') {
+          const text = rest.join(' ');
+          const off = /\s+(off|remove|ลบ)$/i.exec(text);
+          if (off) {
+            const name = text.slice(0, off.index).trim();
+            const gone = name ? setPayeeLimit(store, chatKey, name, null) : undefined;
+            return { text: gone ? t(`🎯 Removed the ${gone.name} limit.`, `🎯 ลบวงเงิน ${gone.name} แล้ว`) : t(`🎯 No limit called "${name}". See /budget payees.`, `🎯 ไม่มีวงเงินชื่อ "${name}" ดูได้ที่ /budget payees`) };
+          }
+          const m = /^(.+?)\s+([\d,]+(?:\.\d+)?)$/.exec(text);
+          const limit = m ? cleanPayeeLimit(m[1], m[2]) : null;
+          if (!limit)
+            return {
+              text: t(
+                '🎯 A monthly limit for some shops or services, e.g. /budget payee GameCo, GAMEPAY 3000 (any of the names, comma-separated). /budget payee GameCo off removes it.',
+                '🎯 วงเงินต่อเดือนสำหรับร้านหรือบริการ เช่น /budget payee GameCo, GAMEPAY 3000 (ชื่อใดก็ได้ คั่นด้วยจุลภาค) /budget payee GameCo off เพื่อลบ',
+              ),
+            };
+          setPayeeLimit(store, chatKey, limit.name, limit);
+          const p = periodOf(now, tz, store.budget(chatKey).startDay);
+          const spent = payeeSpent(store.money(chatKey).filter((x) => x.day >= p.from && x.day < p.to), limit);
+          return {
+            text: t(
+              `🎯 Limit set: ${baht(limit.limit)} a month at ${limit.words.join(', ')}. This month so far: ${baht(spent)}. I'll warn you at 80% and when it's passed.`,
+              `🎯 ตั้งวงเงินแล้ว: ${baht(limit.limit)} ต่อเดือน สำหรับ ${limit.words.join(', ')} เดือนนี้ใช้ไปแล้ว ${baht(spent)} จะเตือนเมื่อถึง 80% และเมื่อเกิน`,
+            ),
+          };
+        }
+        if (word === 'payees' || word === 'shops') {
+          const p = periodOf(now, tz, store.budget(chatKey).startDay);
+          const lines = payeeLines(store.money(chatKey).filter((x) => x.day >= p.from && x.day < p.to), store.budget(chatKey).payees);
+          return view(lines.length ? [t(`🎯 Shop limits, ${p.label}`, `🎯 วงเงินร้านค้า ${p.label}`), ...lines].join('\n') : t('🎯 No shop limits yet: /budget payee GameCo, GAMEPAY 3000', '🎯 ยังไม่มีวงเงินร้านค้า: /budget payee GameCo, GAMEPAY 3000'));
+        }
+        if (word === 'month' || word === 'summary') {
+          const back = Math.max(1, Math.min(24, Number(rest[0]) || 1));
+          return view(monthSummary(store, chatKey, now, tz, back) ?? t('Nothing logged that month.', 'เดือนนั้นไม่มีรายการที่บันทึกไว้'));
+        }
+        if (word === 'subs' || word === 'subscriptions') return { text: subscriptionsText(store.money(chatKey), now, tz) };
         if (word === 'accounts') {
           const all = accountStatuses(store, chatKey);
           if (!all.length) return view(t('🏦 No accounts tracked yet. Tell me what\'s in one ("ttb has 52,300") or: /budget account ttb x1234 52300', '🏦 ยังไม่ได้ติดตามบัญชีไหน บอกยอดเงินมาได้เลย ("ttb มี 52,300") หรือ: /budget account ttb x1234 52300'));
