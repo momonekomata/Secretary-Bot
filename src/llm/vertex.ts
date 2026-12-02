@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, readFileSync } from 'node:fs';
 import { GoogleGenAI } from '@google/genai';
 import type { Config } from '../config';
@@ -28,6 +29,38 @@ export function vertexSetup(cfg: Config['vertex']): VertexSetup | null {
   return { keyFile: cfg.keyFile, project, location: cfg.location || 'global' };
 }
 
+/** How far one Vertex AI call got: when it started, when the request went out, when the answer's headers came. */
+export interface CallStages {
+  start: number;
+  sent?: number;
+  headers?: number;
+  status?: number;
+}
+const stages = new AsyncLocalStorage<CallStages>();
+
+/** The Vertex client's fetch: notes when the request goes out and when the answer starts, for the log on a hang. */
+export const stagedFetch: typeof fetch = async (input, init) => {
+  const st = stages.getStore();
+  if (st) st.sent = Date.now();
+  const res = await fetch(input, init);
+  if (st) {
+    st.headers = Date.now();
+    st.status = res.status;
+  }
+  return res;
+};
+
+/**
+ * Where a call that didn't answer was stuck. The SDK gets a Google sign-in token before it sends the request (that part
+ * isn't covered by its own abort signal), then waits for Vertex AI's answer, then reads it.
+ */
+export function stageNote(st: CallStages): string {
+  const at = (t: number) => `${Math.round((t - st.start) / 100) / 10} s`;
+  if (!st.sent) return 'stuck before the request was sent (getting the Google sign-in token)';
+  if (!st.headers) return `request sent at ${at(st.sent)}, no answer from Vertex AI after that`;
+  return `Vertex AI started answering at ${at(st.headers)} (HTTP ${st.status}), but the rest of the answer didn't arrive`;
+}
+
 export class VertexGemini {
   private readonly ai: GoogleGenAI;
   /** Calls that failed on Vertex AI today and went to the AI Studio key instead. */
@@ -50,7 +83,7 @@ export class VertexGemini {
     private readonly log: (...a: unknown[]) => void = console.log,
     ai?: GoogleGenAI,
   ) {
-    this.ai = ai ?? new GoogleGenAI({ vertexai: true, project: setup.project, location: setup.location, googleAuthOptions: { keyFilename: setup.keyFile } });
+    this.ai = ai ?? new GoogleGenAI({ vertexai: true, project: setup.project, location: setup.location, googleAuthOptions: { keyFilename: setup.keyFile }, httpOptions: { fetch: stagedFetch } });
   }
 
   /**
@@ -61,9 +94,12 @@ export class VertexGemini {
     return async (params) => {
       if (fallback && this.now() < this.pausedUntil) return fallback(params);
       const limit = fallback ? Math.min(timeoutMs, firstTryMs ?? this.firstTryMs) : timeoutMs;
+      const st: CallStages = { start: Date.now() };
       try {
-        return markVertex(await withTimeout((p) => this.ai.models.generateContent(p), limit, 'Vertex AI')(params));
-      } catch (e) {
+        return markVertex(await stages.run(st, () => withTimeout((p) => this.ai.models.generateContent(p), limit, 'Vertex AI')(params)));
+      } catch (err) {
+        // A time-out says where the call was stuck (the sign-in, Vertex AI's answer, or reading it).
+        const e = /didn't answer within/.test(String((err as Error)?.message)) ? new Error(`${(err as Error).message}: ${stageNote(st)}`) : err;
         if (!fallback) throw e;
         this.noteFallback(e);
         if (VertexGemini.isOutage(e)) this.pause();

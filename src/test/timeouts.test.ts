@@ -125,3 +125,41 @@ describe('Vertex AI that hangs', () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(55);
   });
 });
+
+describe('Where a Vertex AI call that hangs was stuck', () => {
+  const setup = { keyFile: 'k.json', project: 'p', location: 'global' };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('names the stage: the sign-in, the answer, or reading it', async () => {
+    const { stageNote } = await import('../llm/vertex');
+    expect(stageNote({ start: 0 })).toBe('stuck before the request was sent (getting the Google sign-in token)');
+    expect(stageNote({ start: 0, sent: 400 })).toBe('request sent at 0.4 s, no answer from Vertex AI after that');
+    expect(stageNote({ start: 0, sent: 400, headers: 1500, status: 200 })).toBe("Vertex AI started answering at 1.5 s (HTTP 200), but the rest of the answer didn't arrive");
+  });
+
+  it('adds the stage to the time-out in the log', async () => {
+    const { stagedFetch } = await import('../llm/vertex');
+    vi.stubGlobal('fetch', hangingFetch);
+    const run = async (generateContent: () => Promise<unknown>) => {
+      const logs: string[] = [];
+      const vertex = new VertexGemini(setup, (...a) => logs.push(a.join(' ')), { models: { generateContent } } as never);
+      vertex.firstTryMs = 20;
+      await vertex.generate(async () => ({ text: 'key' }) as GenerateContentResponse)({ model: 'm', contents: 'hi' });
+      return logs[0];
+    };
+    expect(await run(() => new Promise(() => undefined))).toContain("didn't answer within 0 s: stuck before the request was sent");
+    expect(await run(async () => stagedFetch('https://aiplatform.test/x', { signal: AbortSignal.timeout(1000) }))).toMatch(/didn't answer within 0 s: request sent at 0(\.\d)? s, no answer from Vertex AI/);
+  });
+
+  it('the SDK sends its requests through the fetch it is given', async () => {
+    const { GoogleGenAI } = await import('@google/genai');
+    const urls: string[] = [];
+    const fake: typeof fetch = async (input) => {
+      urls.push(String(input instanceof Request ? input.url : input));
+      return Response.json({ candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] } }] });
+    };
+    const ai = new GoogleGenAI({ apiKey: 'test', httpOptions: { fetch: fake } });
+    expect((await ai.models.generateContent({ model: 'gemini-3.8-flash', contents: 'hi' })).text).toBe('ok');
+    expect(urls).toHaveLength(1);
+  });
+});
