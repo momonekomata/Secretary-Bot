@@ -93,6 +93,10 @@ export interface Txn {
   discount?: number;
   source: 'slip' | 'email' | 'chat';
   emailId?: string;
+  /** How it was paid. Unset: guessed from the account (see methodOf in money.ts). */
+  method?: 'card' | 'bank' | 'cash' | 'wallet';
+  /** The credit card: the one used for a purchase, or the one paid off by a card bill payment. */
+  card?: string;
 }
 
 export interface Budget {

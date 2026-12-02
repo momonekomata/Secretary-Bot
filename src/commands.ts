@@ -24,7 +24,7 @@ import type { WebApp } from './webapp';
 import { dueLessons, findLessons, formatLessons, quizPrompt, today as lessonDay } from './lessons';
 import { UserFacingError } from './documents';
 import { foodLine } from './fooddb';
-import { budgetAlerts, CATEGORY_KEYS, findCategory, report, scanEmail, scanSummary, txnLine } from './money';
+import { baht, budgetAlerts, cardBalances, CATEGORY_KEYS, findCategory, findMethod, report, scanEmail, scanSummary, txnLine } from './money';
 import { formatReport, healthImport, importFromDrive } from './samsungexport';
 import type { LimitScope, Store } from './store';
 import { geocode } from './weather';
@@ -566,6 +566,10 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
           ),
           t('/budget start 25: the budget month starts on payday', '/budget start 25: ให้เดือนงบประมาณเริ่มวันเงินเดือนออก'),
           t('/budget edit 12 food · /budget remove 12', '/budget edit 12 food (เปลี่ยนหมวดหมู่) · /budget remove 12 (ลบรายการ)'),
+          t(
+            '/budget paid 12 card KTC x1234 · /budget paid 12 cash (or bank, wallet): how it was paid · /budget cards: what is on each credit card',
+            '/budget paid 12 card KTC x1234 · /budget paid 12 cash (หรือ bank, wallet): จ่ายด้วยอะไร · /budget cards: ยอดในบัตรเครดิตแต่ละใบ',
+          ),
           hasGmail
             ? t(
                 '/budget scan: read receipts, card alerts, bills and salary from your email (/budget scan 90 for 90 days)',
@@ -613,6 +617,30 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
           if (!key) return { text: t(`Usage: /budget edit 12 food\nCategories: ${CATEGORY_KEYS.join(', ')}`, `วิธีใช้: /budget edit 12 food\nหมวดหมู่: ${CATEGORY_KEYS.join(', ')}`) };
           const txn = store.updateMoney(chatKey, Number(rest[0]?.replace('#', '')), { category: key });
           return { text: txn ? `✅ ${txnLine(txn)}` : t(`No transaction #${rest[0] ?? ''}. See /budget list.`, `ไม่มีรายการ #${rest[0] ?? ''} ดูได้ที่ /budget list`) };
+        }
+        if (word === 'paid') {
+          const id = Number(rest[0]?.replace('#', ''));
+          const method = findMethod(rest[1] ?? '');
+          if (!method) return { text: t('Usage: /budget paid 12 card KTC x1234 (or cash, bank, wallet)', 'วิธีใช้: /budget paid 12 card KTC x1234 (หรือ cash, bank, wallet)') };
+          const card = method === 'card' ? rest.slice(2).join(' ').slice(0, 60) || undefined : undefined;
+          const old = store.money(chatKey).find((x) => x.id === id);
+          const txn = old ? store.updateMoney(chatKey, id, old.category === 'card_payment' ? { card: card ?? old.card } : { method, card: card ?? (method === 'card' ? old.card : undefined) }) : null;
+          return { text: txn ? `✅ ${txnLine(txn)}` : t(`No transaction #${rest[0] ?? ''}. See /budget list.`, `ไม่มีรายการ #${rest[0] ?? ''} ดูได้ที่ /budget list`) };
+        }
+        if (word === 'cards') {
+          const cards = cardBalances(store.money(chatKey));
+          if (!cards.length) return view(t('💳 No credit card purchases logged since the last bill payments.', '💳 ไม่มีรายการบัตรเครดิตตั้งแต่จ่ายบิลครั้งล่าสุด'));
+          return view(
+            [
+              t('💳 On your credit cards (purchases logged since the last bill payment):', '💳 ยอดในบัตรเครดิต (รายการตั้งแต่จ่ายบิลครั้งล่าสุด):'),
+              ...cards.map((c) =>
+                t(
+                  `• ${c.name}: ${baht(c.spent)} since ${c.since} (${c.count})${c.lastPayment ? `, last paid ${baht(c.lastPayment.amount)} on ${c.lastPayment.day}` : ''}`,
+                  `• ${c.name}: ${baht(c.spent)} ตั้งแต่ ${c.since} (${c.count} รายการ)${c.lastPayment ? ` จ่ายล่าสุด ${baht(c.lastPayment.amount)} เมื่อ ${c.lastPayment.day}` : ''}`,
+                ),
+              ),
+            ].join('\n'),
+          );
         }
         if (word === 'scan') {
           if (!google?.has('gmail')) return needGoogle();

@@ -6,7 +6,7 @@ import { cleanPresets, DEFAULT_GOAL_ML, DEFAULT_PRESETS, MAX_ML } from './water'
 import { bodyNumbers, totals as foodTotals } from './health';
 import { lang, t } from './i18n';
 import { dueLessons, quizPrompt } from './lessons';
-import { CATEGORY_KEYS, flowOf, labelOf, periodOf, totals as moneyTotals } from './money';
+import { byMethod, cardBalances, cardOf, CATEGORY_KEYS, findMethod, flowOf, labelOf, methodLabel, methodOf, PAY_METHOD_KEYS, periodOf, totals as moneyTotals } from './money';
 import type { Pictures } from './pictures';
 import { DEFAULT_NAG_MINUTES, DEFAULT_STOP_AT, isDoneOn, markDone } from './reminders';
 import type { Store } from './store';
@@ -571,6 +571,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
             daily.push({ day: d, spent: Math.round(moneyTotals(inPeriod.filter((x) => x.day === d)).spent) });
           }
           const cat = query.get('category') ?? '';
+          const paid = query.get('method') ?? '';
           return {
             json: {
               back,
@@ -582,12 +583,18 @@ export function apiRoutes(deps: ApiDeps): Route[] {
               foreign: t.foreign,
               budget: budget.monthly ?? null,
               categories,
+              // How it was paid, and (this month only) what's on each credit card since its last bill payment.
+              methods: byMethod(inPeriod).map((m) => ({ key: m.method ?? 'unset', label: methodLabel(m.method), spent: Math.round(m.spent), cards: m.cards.map((c) => ({ name: c.name, spent: Math.round(c.spent) })) })),
+              cards: back === 0 ? cardBalances(all).map((c) => ({ ...c, spent: Math.round(c.spent) })) : [],
               daily,
               txns: inPeriod
                 .filter((x) => !cat || x.category === cat)
+                .filter((x) => !paid || (flowOf(x.category) === 'out' && !x.currency && (methodOf(x) ?? 'unset') === paid))
                 .sort((a, b) => b.ts.localeCompare(a.ts))
-                .map((x) => ({ id: x.id, day: x.day, ts: x.ts, amount: x.amount, currency: x.currency ?? null, category: x.category, label: labelOf(x.category), flow: flowOf(x.category), payee: x.payee, note: x.note ?? null, source: x.source })),
+                .map((x) => ({ id: x.id, day: x.day, ts: x.ts, amount: x.amount, currency: x.currency ?? null, category: x.category, label: labelOf(x.category), flow: flowOf(x.category), payee: x.payee, note: x.note ?? null, source: x.source, method: methodOf(x), card: x.category === 'card_payment' ? x.card ?? null : cardOf(x) })),
               allCategories: CATEGORY_KEYS.map((k) => ({ key: k, label: labelOf(k) })),
+              allMethods: PAY_METHOD_KEYS.map((k) => ({ key: k, label: methodLabel(k) })),
+              unsetLabel: methodLabel(null),
               scan: !!deps.scanEmail,
             },
           };
@@ -597,9 +604,22 @@ export function apiRoutes(deps: ApiDeps): Route[] {
         method: 'PUT',
         path: '/money/:id',
         run: ({ user, params, body }) => {
-          const category = String(body.category ?? '');
-          if (!CATEGORY_KEYS.includes(category)) throw new HttpError(400, 'Unknown category');
-          if (!store.updateMoney(user.chatKey, Number(params.id), { category })) throw new HttpError(404, 'No such transaction');
+          // Change the category, or how it was paid (and which card).
+          const patch: Record<string, unknown> = {};
+          if (body.category !== undefined) {
+            const category = String(body.category);
+            if (!CATEGORY_KEYS.includes(category)) throw new HttpError(400, 'Unknown category');
+            patch.category = category;
+          }
+          if (body.method !== undefined) {
+            const method = findMethod(String(body.method ?? ''));
+            if (!method) throw new HttpError(400, 'Use card, bank, wallet or cash');
+            patch.method = method;
+            if (method !== 'card') patch.card = undefined;
+          }
+          if (typeof body.card === 'string') patch.card = body.card.trim().slice(0, 60) || undefined;
+          if (!Object.keys(patch).length) throw new HttpError(400, 'Nothing to change');
+          if (!store.updateMoney(user.chatKey, Number(params.id), patch)) throw new HttpError(404, 'No such transaction');
           return { json: { ok: true } };
         },
       },
