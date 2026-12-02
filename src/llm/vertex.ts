@@ -34,6 +34,16 @@ export class VertexGemini {
   fallbacks = 0;
   private fallbackDay = '';
   lastError = '';
+  /**
+   * With the API key as backup, a Vertex AI call gets this long before the key is asked instead (a normal Flash reply
+   * takes seconds; one that hangs would otherwise use up the whole limit before the backup is even tried).
+   */
+  firstTryMs = 60_000;
+  /** After Vertex AI hangs or is down, calls go straight to the API key for this long, then Vertex is tried again. */
+  pauseMs = 10 * 60_000;
+  /** Until when Vertex AI is skipped (ms since 1970); 0 when it isn't. */
+  pausedUntil = 0;
+  now: () => number = Date.now;
 
   constructor(
     readonly setup: VertexSetup,
@@ -44,20 +54,38 @@ export class VertexGemini {
   }
 
   /**
-   * Gemini via Vertex AI; if a call fails there (or doesn't answer within `timeoutMs`) and `fallback` (the AI Studio
-   * key) is set, that call uses it instead.
+   * Gemini via Vertex AI; if a call fails there (or doesn't answer within `firstTryMs`, `timeoutMs` without a backup)
+   * and `fallback` (the AI Studio key) is set, that call uses it instead. After an outage, Vertex is skipped for a while.
    */
-  generate(fallback: GenerateContent | null, timeoutMs = GEMINI_TIMEOUT_MS): GenerateContent {
-    const vertex = withTimeout((p) => this.ai.models.generateContent(p), timeoutMs, 'Vertex AI');
+  generate(fallback: GenerateContent | null, timeoutMs = GEMINI_TIMEOUT_MS, firstTryMs?: number): GenerateContent {
     return async (params) => {
+      if (fallback && this.now() < this.pausedUntil) return fallback(params);
+      const limit = fallback ? Math.min(timeoutMs, firstTryMs ?? this.firstTryMs) : timeoutMs;
       try {
-        return markVertex(await vertex(params));
+        return markVertex(await withTimeout((p) => this.ai.models.generateContent(p), limit, 'Vertex AI')(params));
       } catch (e) {
         if (!fallback) throw e;
         this.noteFallback(e);
+        if (VertexGemini.isOutage(e)) this.pause();
         return fallback(params);
       }
     };
+  }
+
+  /**
+   * A time-out, a network error, a rate limit or a server error: Vertex AI itself isn't answering. Not a request it
+   * refused (a 400 such as "Invalid thought signature" after a reply came from the key), which the next call may not hit.
+   */
+  static isOutage(e: unknown): boolean {
+    const status = Number((e as { status?: unknown })?.status ?? (e as { code?: unknown })?.code);
+    if (/didn't answer within/.test(String((e as Error)?.message ?? ''))) return true;
+    return !Number.isFinite(status) || status === 0 || status === 429 || status >= 500;
+  }
+
+  private pause() {
+    if (this.now() < this.pausedUntil) return;
+    this.pausedUntil = this.now() + this.pauseMs;
+    this.log(`Vertex AI isn't answering: using the Gemini API key for the next ${Math.round(this.pauseMs / 60_000)} min, then trying Vertex AI again.`);
   }
 
   private noteFallback(e: unknown) {

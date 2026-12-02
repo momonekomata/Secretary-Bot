@@ -80,3 +80,48 @@ describe('Slow replies are logged', () => {
     );
   });
 });
+
+describe('Vertex AI that hangs', () => {
+  const setup = { keyFile: 'k.json', project: 'p', location: 'global' };
+  const key: GenerateContent = async () => ({ text: 'from the key' }) as GenerateContentResponse;
+
+  it('gets a shorter first try when the API key backs it up, then is skipped for a while', async () => {
+    let vertexCalls = 0;
+    const logs: string[] = [];
+    const vertex = new VertexGemini(setup, (...a) => logs.push(a.join(' ')), { models: { generateContent: () => (vertexCalls++, new Promise(() => undefined)) } } as never);
+    let clock = 1_000_000;
+    vertex.now = () => clock;
+    vertex.firstTryMs = 20;
+    const gen = vertex.generate(key, 60_000);
+    expect((await gen({ model: 'm', contents: 'hi' })).text).toBe('from the key'); // gave up after 20 ms, not 60 s
+    expect(logs.some((l) => l.includes('using the Gemini API key for the next 10 min'))).toBe(true);
+    expect((await gen({ model: 'm', contents: 'hi' })).text).toBe('from the key');
+    expect(vertexCalls).toBe(1); // skipped while paused
+    clock += 10 * 60_000 + 1;
+    await gen({ model: 'm', contents: 'hi' });
+    expect(vertexCalls).toBe(2); // tried again afterwards
+  });
+
+  it('is not skipped after a request it refused, only after an outage', async () => {
+    const refused = Object.assign(new Error('Invalid thought signature.'), { status: 400 });
+    expect(VertexGemini.isOutage(refused)).toBe(false);
+    expect(VertexGemini.isOutage(Object.assign(new Error('busy'), { status: 503 }))).toBe(true);
+    expect(VertexGemini.isOutage(Object.assign(new Error('quota'), { status: 429 }))).toBe(true);
+    expect(VertexGemini.isOutage(new Error('fetch failed'))).toBe(true);
+    let vertexCalls = 0;
+    const vertex = new VertexGemini(setup, () => undefined, { models: { generateContent: () => (vertexCalls++, Promise.reject(refused)) } } as never);
+    const gen = vertex.generate(key);
+    await gen({ model: 'm', contents: 'hi' });
+    await gen({ model: 'm', contents: 'hi' });
+    expect(vertexCalls).toBe(2);
+    expect(vertex.pausedUntil).toBe(0);
+  });
+
+  it('keeps its whole time limit when there is no backup', async () => {
+    const vertex = new VertexGemini(setup, () => undefined, { models: { generateContent: () => new Promise(() => undefined) } } as never);
+    vertex.firstTryMs = 10;
+    const started = Date.now();
+    await expect(vertex.generate(null, 60)({ model: 'm', contents: 'hi' })).rejects.toThrow("Vertex AI didn't answer");
+    expect(Date.now() - started).toBeGreaterThanOrEqual(55);
+  });
+});

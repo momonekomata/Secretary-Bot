@@ -94,7 +94,9 @@ async function status(): Promise<string> {
       .catch((e) => `❌ ${String((e as Error).message).slice(0, 160)}`);
     const { project, location } = vertex.setup;
     const fell = vertex.fallbacks ? t(` · ${vertex.fallbacks} call(s) fell back to the Gemini API key today (last: ${vertex.lastError.slice(0, 120)})`, ` · วันนี้มี ${vertex.fallbacks} ครั้งที่ใช้คีย์ Gemini API แทน (ล่าสุด: ${vertex.lastError.slice(0, 120)})`) : '';
-    lines.push(t(`Gemini via Vertex AI (Google Cloud billing): ${check} project ${project}, ${location}${fell}`, `Gemini ผ่าน Vertex AI (เรียกเก็บผ่าน Google Cloud): ${check} โปรเจกต์ ${project}, ${location}${fell}`));
+    const left = Math.ceil((vertex.pausedUntil - Date.now()) / 60_000);
+    const paused = left > 0 ? t(` · ⏸️ not answering, using the API key for ${left} more min`, ` · ⏸️ ไม่ตอบสนอง ใช้คีย์ API แทนอีก ${left} นาที`) : '';
+    lines.push(t(`Gemini via Vertex AI (Google Cloud billing): ${check} project ${project}, ${location}${fell}${paused}`, `Gemini ผ่าน Vertex AI (เรียกเก็บผ่าน Google Cloud): ${check} โปรเจกต์ ${project}, ${location}${fell}${paused}`));
     lines.push(t(`Gemini API key (backup): ${config.geminiKey ? '✅' : '— not set'}`, `คีย์ Gemini API (สำรอง): ${config.geminiKey ? '✅' : '— ยังไม่ได้ตั้ง'}`));
   } else {
     lines.push(
@@ -195,7 +197,7 @@ async function status(): Promise<string> {
 
 // Voice (speech and voice-note transcription) uses the v1beta API, which has the speech settings.
 const studioVoice = config.geminiKey ? withTimeout(geminiVoiceGenerate(config.geminiKey), GEMINI_VOICE_TIMEOUT_MS) : null;
-const voiceGenerate = vertex ? vertex.generate(studioVoice, GEMINI_VOICE_TIMEOUT_MS) : studioVoice;
+const voiceGenerate = vertex ? vertex.generate(studioVoice, GEMINI_VOICE_TIMEOUT_MS, 120_000) : studioVoice;
 // Pictures of the character: a Gemini image model on the v1beta API (Vertex when set up, like voice).
 const pictures = new Pictures({
   generate: voiceGenerate,
