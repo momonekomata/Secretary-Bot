@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { GenerateContentResponse } from '@google/genai';
+import { GenerateContentResponse } from '@google/genai';
 import { Agent } from '../agent';
 import { withTimeout, type GenerateContent } from '../llm/gemini';
 import type { Provider } from '../llm/types';
@@ -161,5 +161,102 @@ describe('Where a Vertex AI call that hangs was stuck', () => {
     const ai = new GoogleGenAI({ apiKey: 'test', httpOptions: { fetch: fake } });
     expect((await ai.models.generateContent({ model: 'gemini-3.8-flash', contents: 'hi' })).text).toBe('ok');
     expect(urls).toHaveLength(1);
+  });
+});
+
+describe('Chat answers streamed from Vertex AI', () => {
+  const setup = { keyFile: 'k.json', project: 'p', location: 'global' };
+  const chunk = (o: object) => Object.assign(new GenerateContentResponse(), o);
+  async function* streamOf(items: { after: number; chunk: GenerateContentResponse }[]) {
+    for (const i of items) {
+      await new Promise((r) => setTimeout(r, i.after));
+      yield i.chunk;
+    }
+  }
+
+  it('puts the chunks back together: parts in order with their signatures, last finish reason, usage and grounding', async () => {
+    const { mergeChunks } = await import('../llm/vertex');
+    const { geminiText, geminiUsage } = await import('../llm/gemini');
+    const merged = mergeChunks([
+      chunk({ candidates: [{ content: { role: 'model', parts: [{ text: 'thinking…', thought: true }] } }] }),
+      chunk({ candidates: [{ content: { role: 'model', parts: [{ text: 'Hello ' }] } }] }),
+      chunk({ candidates: [{ content: { role: 'model', parts: [{ text: 'there.', thoughtSignature: 'sig1' }] } }] }),
+      chunk({ candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'money_insights', args: { what: 'subscriptions' } }, thoughtSignature: 'sig2' }] }, finishReason: 'STOP', groundingMetadata: { webSearchQueries: ['q'] } }], usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20 } }),
+    ]);
+    expect(geminiText(merged)).toBe('Hello there.');
+    const parts = merged.candidates![0].content!.parts!;
+    expect(parts).toHaveLength(4);
+    expect(parts.map((p) => p.thoughtSignature)).toEqual([undefined, undefined, 'sig1', 'sig2']);
+    expect(merged.candidates![0].finishReason).toBe('STOP');
+    expect(merged.candidates![0].groundingMetadata?.webSearchQueries).toEqual(['q']);
+    expect(geminiUsage('m', merged)).toMatchObject({ input: 100, output: 20 });
+    expect(mergeChunks([chunk({ candidates: [{ finishReason: 'SAFETY' }] })]).candidates![0].content).toBeUndefined();
+  });
+
+  it('gives up on a stream that sends nothing, but not on a long answer that keeps coming', async () => {
+    const { collectStream } = await import('../llm/vertex');
+    let signal: AbortSignal | undefined;
+    const stuck = { models: { generateContentStream: async (p: { config?: { abortSignal?: AbortSignal } }) => ((signal = p.config?.abortSignal), streamOf([{ after: 10_000, chunk: chunk({}) }])) } };
+    await expect(collectStream(stuck as never, { model: 'm', contents: 'hi' }, 30)).rejects.toThrow("Vertex AI didn't answer within 0 s (nothing streamed back)");
+    expect(signal?.aborted).toBe(true);
+    const part = (text: string) => chunk({ candidates: [{ content: { role: 'model', parts: [{ text }] } }] });
+    const slow = { models: { generateContentStream: async () => streamOf([{ after: 5, chunk: part('a') }, { after: 60, chunk: part('b') }, { after: 60, chunk: part('c') }]) } };
+    expect((await collectStream(slow as never, { model: 'm', contents: 'hi' }, 30)).text).toBe('abc');
+  });
+
+  it('falls back to the key when the stream is stuck, and marks streamed answers as Vertex AI', async () => {
+    const { geminiUsage } = await import('../llm/gemini');
+    const logs: string[] = [];
+    const stuck = new VertexGemini(setup, (...a) => logs.push(a.join(' ')), { models: { generateContentStream: async () => streamOf([{ after: 10_000, chunk: chunk({}) }]) } } as never);
+    stuck.firstChunkMs = 20;
+    const key: GenerateContent = async () => chunk({ usageMetadata: { promptTokenCount: 1 } });
+    const viaKey = await stuck.generate(key, 60_000, undefined, { stream: true })({ model: 'm', contents: 'hi' });
+    expect(geminiUsage('m', viaKey).via).toBe('key');
+    expect(logs[0]).toContain('nothing streamed back');
+    const ok = new VertexGemini(setup, () => undefined, { models: { generateContentStream: async () => streamOf([{ after: 1, chunk: chunk({ candidates: [{ content: { role: 'model', parts: [{ text: 'hi' }] }, finishReason: 'STOP' }] }) }]) } } as never);
+    const viaVertex = await ok.generate(key, 60_000, undefined, { stream: true })({ model: 'm', contents: 'hi' });
+    expect(viaVertex.text).toBe('hi');
+    expect(geminiUsage('m', viaVertex).via).toBe('vertex');
+  });
+
+  it('pauses longer each time Vertex AI is still stuck after a pause, and starts over once it answers', async () => {
+    let hang = true;
+    const logs: string[] = [];
+    const vertex = new VertexGemini(setup, (...a) => logs.push(a.join(' ')), { models: { generateContent: () => (hang ? new Promise(() => undefined) : Promise.resolve(chunk({}))) } } as never);
+    let clock = 0;
+    vertex.now = () => clock;
+    vertex.firstTryMs = 10;
+    const gen = vertex.generate(async () => chunk({}));
+    const minutes = () => Math.round((vertex.pausedUntil - clock) / 60_000);
+    await gen({ model: 'm', contents: 'x' });
+    expect(minutes()).toBe(10);
+    clock = vertex.pausedUntil + 1;
+    await gen({ model: 'm', contents: 'x' });
+    expect(minutes()).toBe(20);
+    clock = vertex.pausedUntil + 1;
+    hang = false;
+    await gen({ model: 'm', contents: 'x' });
+    hang = true;
+    await gen({ model: 'm', contents: 'x' });
+    expect(minutes()).toBe(10);
+    expect(logs.filter((l) => l.includes('for the next'))).toHaveLength(3);
+  });
+});
+
+describe('Streaming through the real SDK', () => {
+  it('reads a server-sent stream into one answer with its function call and signature', async () => {
+    const { GoogleGenAI } = await import('@google/genai');
+    const { collectStream } = await import('../llm/vertex');
+    const events = [
+      { candidates: [{ content: { role: 'model', parts: [{ text: 'Let me check. ' }] } }] },
+      { candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'money_insights', args: { what: 'subscriptions' } }, thoughtSignature: 'c2ln' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 9 } },
+    ];
+    const fake: typeof fetch = async () =>
+      new Response(events.map((e) => `data: ${JSON.stringify(e)}\r\n\r\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } });
+    const ai = new GoogleGenAI({ apiKey: 'test', httpOptions: { fetch: fake } });
+    const res = await collectStream(ai as never, { model: 'gemini-3.8-flash', contents: 'hi' }, 5_000);
+    expect(res.candidates?.[0].content?.parts?.[1]).toMatchObject({ functionCall: { name: 'money_insights' }, thoughtSignature: 'c2ln' });
+    expect(res.candidates?.[0].finishReason).toBe('STOP');
+    expect(res.usageMetadata?.promptTokenCount).toBe(50);
   });
 });
