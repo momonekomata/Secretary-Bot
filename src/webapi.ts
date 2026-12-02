@@ -6,7 +6,7 @@ import { cleanPresets, DEFAULT_GOAL_ML, DEFAULT_PRESETS, MAX_ML } from './water'
 import { bodyNumbers, totals as foodTotals } from './health';
 import { lang, t } from './i18n';
 import { dueLessons, quizPrompt } from './lessons';
-import { byMethod, cardBalances, cardOf, CATEGORY_KEYS, findMethod, flowOf, labelOf, methodLabel, methodOf, PAY_METHOD_KEYS, periodOf, totals as moneyTotals } from './money';
+import { byMethod, cardBalances, cardOf, cleanCardInfo, setCardInfo, CATEGORY_KEYS, findMethod, flowOf, labelOf, methodLabel, methodOf, PAY_METHOD_KEYS, periodOf, totals as moneyTotals } from './money';
 import type { Pictures } from './pictures';
 import { DEFAULT_NAG_MINUTES, DEFAULT_STOP_AT, isDoneOn, markDone } from './reminders';
 import type { Store } from './store';
@@ -575,6 +575,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
           return {
             json: {
               back,
+              today,
               label: p.label,
               from: p.from,
               to: p.to,
@@ -585,7 +586,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
               categories,
               // How it was paid, and (this month only) what's on each credit card since its last bill payment.
               methods: byMethod(inPeriod).map((m) => ({ key: m.method ?? 'unset', label: methodLabel(m.method), spent: Math.round(m.spent), cards: m.cards.map((c) => ({ name: c.name, spent: Math.round(c.spent) })) })),
-              cards: back === 0 ? cardBalances(all).map((c) => ({ ...c, spent: Math.round(c.spent) })) : [],
+              cards: back === 0 ? cardBalances(all, budget.cards, localClock(at, tz).day).map((c) => ({ ...c, spent: Math.round(c.spent) })) : [],
               daily,
               txns: inPeriod
                 .filter((x) => !cat || x.category === cat)
@@ -629,6 +630,23 @@ export function apiRoutes(deps: ApiDeps): Route[] {
         run: ({ user, params }) => {
           if (!store.removeMoney(user.chatKey, Number(params.id))) throw new HttpError(404, 'No such transaction');
           return { json: { ok: true } };
+        },
+      },
+      {
+        // A card's statement and due days (null statementDay forgets them).
+        method: 'PUT',
+        path: '/cards',
+        run: ({ user, body }) => {
+          const name = String(body.name ?? '').trim();
+          if (!name) throw new HttpError(400, 'Which card?');
+          if (body.statementDay === null) {
+            setCardInfo(store, user.chatKey, name, null);
+            return { json: { ok: true } };
+          }
+          const info = cleanCardInfo(name, body.statementDay, body.dueDay, body.remindDays);
+          if (!info) throw new HttpError(400, 'Days of the month 1-31, reminders 0-14 days ahead');
+          setCardInfo(store, user.chatKey, name, info);
+          return { json: { ok: true, card: info } };
         },
       },
       {

@@ -27,11 +27,45 @@ function summaryCard(d) {
 }
 
 /** What's on each credit card since its last bill payment (this month's view only). */
-function cardsCard(d) {
+const short = (day) => dayLabel(day, { day: 'numeric', month: 'short' });
+const daysUntil = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5);
+
+/** A statement's status: paid (good), overdue (critical), due within the reminder days (serious), else when it's due. */
+function billStatus(c, today) {
+  const b = c.bill;
+  const left = daysUntil(today, b.due);
+  if (b.paid > 0) return `<span class="status" style="color:var(--good-text)">✓ ${esc(T('billPaid', { n: baht(b.paid) }))}</span>`;
+  if (b.amount <= 0) return `<span class="muted small">${esc(T('billDue', { d: short(b.due) }))}</span>`;
+  if (left < 0) return `<span class="status" style="color:var(--critical)">▲ ${esc(T('billOverdue', { d: short(b.due) }))}</span>`;
+  if (left <= (c.info.remindDays ?? 3)) return `<span class="status" style="color:var(--serious)">! ${esc(left === 0 ? T('billToday') : T('billSoon', { n: left, d: short(b.due) }))}</span>`;
+  return `<span class="muted small">${esc(T('billDue', { d: short(b.due) }))}</span>`;
+}
+
+function cardForm(c) {
+  const i = c.info ?? {};
+  return `<form class="card-dates" data-card="${esc(c.name)}" hidden style="margin-top:8px">
+    <div class="row" style="gap:6px">
+      <label class="field" style="margin:0">${esc(T('statementDay'))}<input name="statementDay" type="number" min="1" max="31" required value="${i.statementDay ?? ''}"></label>
+      <label class="field" style="margin:0">${esc(T('dueDay'))}<input name="dueDay" type="number" min="1" max="31" required value="${i.dueDay ?? ''}"></label>
+      <label class="field" style="margin:0">${esc(T('remindDays'))}<input name="remindDays" type="number" min="0" max="14" value="${i.remindDays ?? 3}"></label>
+    </div>
+    <div class="row" style="gap:6px;margin-top:6px"><button class="btn" type="submit">${esc(T('save'))}</button>${c.info ? `<button class="btn ghost" type="button" data-forget="${esc(c.name)}">${esc(T('forgetDates'))}</button>` : ''}</div></form>`;
+}
+
+/** What's on each credit card (this month's view only): the latest statement and its due date when the card's days are set. */
+function cardsCard(d, today) {
   if (!d.cards.length) return '';
-  const rows = d.cards.map(
-    (c) => `<li><span class="grow"><strong>💳 ${esc(c.name)}</strong><br><span class="muted small">${esc(T('cardSince', { d: dayLabel(c.since, { day: 'numeric', month: 'short' }), n: c.count }))} · ${esc(c.lastPayment ? T('cardLastPaid', { n: baht(c.lastPayment.amount), d: dayLabel(c.lastPayment.day, { day: 'numeric', month: 'short' }) }) : T('cardNoPayment'))}</span></span><span class="time">${baht(c.spent)}</span></li>`,
-  );
+  const rows = d.cards.map((c) => {
+    const dates = `<button class="chip" type="button" data-dates="${esc(c.name)}">🗓️ ${esc(c.info ? T('cardDatesShort', { s: c.info.statementDay, d: c.info.dueDay }) : T('setDueDates'))}</button>`;
+    if (c.bill) {
+      const b = c.bill;
+      return `<li style="flex-wrap:wrap"><span class="grow"><strong>💳 ${esc(c.name)}</strong><br>
+        <span class="small">${esc(T('statementTo', { d: short(b.closed), n: b.count }))}</span> ${billStatus(c, today)}<br>
+        <span class="muted small">${esc(T('nextStatement', { n: baht(b.next), c: b.nextCount }))}</span><br>${dates}</span>
+        <span class="time">${baht(b.amount)}</span>${cardForm(c)}</li>`;
+    }
+    return `<li style="flex-wrap:wrap"><span class="grow"><strong>💳 ${esc(c.name)}</strong><br><span class="muted small">${esc(T('cardSince', { d: short(c.since), n: c.count }))} · ${esc(c.lastPayment ? T('cardLastPaid', { n: baht(c.lastPayment.amount), d: short(c.lastPayment.day) }) : T('cardNoPayment'))}</span><br>${dates}</span><span class="time">${baht(c.spent)}</span>${cardForm(c)}</li>`;
+  });
   return `<section class="card"><h2>💳 ${esc(T('onCards'))}</h2><p class="small muted" style="margin:0">${esc(T('onCardsHint'))}</p><ul class="list">${rows.join('')}</ul></section>`;
 }
 
@@ -64,7 +98,7 @@ export async function render(el, ctx, back = 0, filter = '') {
     <div class="daynav"><button class="icon-btn" type="button" id="prev" aria-label="${esc(T('prevMonth'))}">‹</button><strong>${esc(d.label)}</strong>
       <button class="icon-btn" type="button" id="next" aria-label="${esc(T('nextMonth'))}" ${back === 0 ? 'disabled' : ''}>›</button></div>
     ${summaryCard(d)}
-    ${cardsCard(d)}
+    ${cardsCard(d, d.today)}
     <section class="card"><h2>📊 ${esc(T('byDay'))}</h2><div id="daily"></div></section>
     <section class="card"><h2>🏷️ ${esc(T('byCategory'))}</h2>${d.categories.some((c) => c.spent > 0) ? '<div id="cats"></div>' : `<p class="empty">${esc(T('noMoney'))}</p>`}</section>
     ${d.methods.some((m) => m.spent > 0) ? `<section class="card"><h2>💳 ${esc(T('byMethod'))}</h2><div id="methods"></div></section>` : ''}
@@ -114,6 +148,32 @@ export async function render(el, ctx, back = 0, filter = '') {
   el.querySelectorAll('[data-cat]').forEach((s) =>
     s.addEventListener('change', async () => {
       await api(`/money/${s.dataset.cat}`, { method: 'PUT', body: { category: s.value } });
+      toast(T('saved'));
+      await render(el, ctx, back, filter);
+    }),
+  );
+  el.querySelectorAll('[data-dates]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const f = [...el.querySelectorAll('form.card-dates')].find((x) => x.dataset.card === b.dataset.dates);
+      f.hidden = !f.hidden;
+      if (!f.hidden) f.statementDay.focus();
+    }),
+  );
+  el.querySelectorAll('form.card-dates').forEach((f) =>
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await api('/cards', { method: 'PUT', body: { name: f.dataset.card, statementDay: Number(f.statementDay.value), dueDay: Number(f.dueDay.value), remindDays: f.remindDays.value === '' ? undefined : Number(f.remindDays.value) } });
+        toast(T('saved'));
+        await render(el, ctx, back, filter);
+      } catch (err) {
+        toast(err.message);
+      }
+    }),
+  );
+  el.querySelectorAll('[data-forget]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      await api('/cards', { method: 'PUT', body: { name: b.dataset.forget, statementDay: null } });
       toast(T('saved'));
       await render(el, ctx, back, filter);
     }),

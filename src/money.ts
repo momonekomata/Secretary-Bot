@@ -192,6 +192,57 @@ export function byMethod(txns: Txn[]): { method: PayMethod | null; spent: number
     .sort((a, b) => (a.method === null ? 1 : b.method === null ? -1 : b.spent - a.spent));
 }
 
+// --- credit card statements and due dates ---
+
+/** A card's statement day and payment due day (days of the month), set by the user. */
+export type CardInfo = NonNullable<Budget['cards']>[number];
+export const DEFAULT_REMIND_DAYS = 3;
+
+const dayParts = (day: string) => day.split('-').map(Number) as [number, number, number];
+/** Day `d` of a month (0-based, may overflow), clamped to the month's length: the 31st in February is the 28th/29th. */
+const monthDay = (y: number, m0: number, d: number) => {
+  const first = new Date(Date.UTC(y, m0, 1));
+  return iso(new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(d, daysIn(first.getUTCFullYear(), first.getUTCMonth())))));
+};
+const prevDay = (day: string) => iso(new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000));
+const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+
+/** The latest statement day on or before `day`. */
+function closeOnOrBefore(day: string, statementDay: number): string {
+  const [y, m] = dayParts(day);
+  const here = monthDay(y, m - 1, statementDay);
+  return here <= day ? here : monthDay(y, m - 2, statementDay);
+}
+
+/**
+ * The statement a day belongs to: it closed on the latest statement day before `day` (purchases up to and including
+ * the statement day are on it), after the one before that, and is due on the first due day after it closed.
+ */
+export function statementDates(info: Pick<CardInfo, 'statementDay' | 'dueDay'>, day: string): { opened: string; closed: string; due: string } {
+  const closed = closeOnOrBefore(prevDay(day), info.statementDay);
+  const before = closeOnOrBefore(prevDay(closed), info.statementDay);
+  const [y, m] = dayParts(closed);
+  const thisMonth = monthDay(y, m - 1, info.dueDay);
+  return { opened: nextDay(before), closed, due: thisMonth > closed ? thisMonth : monthDay(y, m, info.dueDay) };
+}
+
+export const cardInfoFor = (infos: CardInfo[] | undefined, card: string): CardInfo | undefined => infos?.find((c) => sameCard(c.name, card));
+
+export interface CardBill {
+  /** First and last day of the statement, and when it's due. */
+  opened: string;
+  closed: string;
+  due: string;
+  /** Purchases logged on it (less refunds), and how many. */
+  amount: number;
+  count: number;
+  /** Bill payments logged since it closed. */
+  paid: number;
+  /** Purchases since it closed: they go on the next statement. */
+  next: number;
+  nextCount: number;
+}
+
 export interface CardBalance {
   name: string;
   /** Card purchases (less refunds to the card) logged since the last bill payment. */
@@ -200,53 +251,88 @@ export interface CardBalance {
   /** The first day counted: the day after the last payment, or the first purchase logged. */
   since: string;
   lastPayment: { day: string; amount: number } | null;
+  /** With the card's statement and due days: the latest statement and the one building up. */
+  bill?: CardBill;
+  info?: CardInfo;
 }
 
 const isCardPayment = (x: Txn) => x.category === 'card_payment' && !x.currency;
 
-/** The card purchases in (after, until], with refunds to the card taken off. */
-function cardSpend(txns: Txn[], card: string, after: string | null, until: string | null): Txn[] {
+/** The purchases on a card (and refunds to it) for which `keep` holds. */
+function cardSpend(txns: Txn[], card: string, keep: (x: Txn) => boolean): Txn[] {
   return txns.filter((x) => {
-    if (x.currency || (after && x.ts <= after) || (until && x.ts > until)) return false;
+    if (x.currency || !keep(x)) return false;
     const c = cardOf(x) ?? (x.category === 'refund' && x.card ? x.card : null);
     return !!c && x.category !== 'card_payment' && (flowOf(x.category) === 'out' || x.category === 'refund') && sameCard(c, card);
   });
 }
 const net = (txns: Txn[]) => Math.round(txns.reduce((n, x) => n + (x.category === 'refund' ? -x.amount : x.amount), 0) * 100) / 100;
+const paymentsFor = (txns: Txn[], card: string) => txns.filter((x) => isCardPayment(x) && x.card && sameCard(x.card, card));
 
-/** What's on each credit card: purchases logged since its last bill payment. Cards with nothing on them are left out. */
-export function cardBalances(txns: Txn[]): CardBalance[] {
+/** The latest statement of a card with its dates set, as of `today`. */
+export function cardBill(txns: Txn[], info: CardInfo, today: string): CardBill {
+  const s = statementDates(info, today);
+  const on = cardSpend(txns, info.name, (x) => x.day >= s.opened && x.day <= s.closed);
+  const next = cardSpend(txns, info.name, (x) => x.day > s.closed);
+  const paid = paymentsFor(txns, info.name).filter((x) => x.day > s.closed);
+  return { ...s, amount: net(on), count: on.length, paid: net(paid), next: net(next), nextCount: next.length };
+}
+
+/**
+ * What's on each credit card: purchases logged since its last bill payment, and for cards with statement and due days,
+ * the latest statement. Cards with nothing on them are left out unless their dates are set.
+ */
+export function cardBalances(txns: Txn[], infos: CardInfo[] = [], today?: string): CardBalance[] {
   const names: string[] = [];
   for (const x of [...txns].sort((a, b) => b.ts.localeCompare(a.ts))) {
     const c = isCardPayment(x) ? x.card : cardOf(x);
     if (c && !names.some((n) => sameCard(n, c))) names.push(c);
   }
+  for (const i of infos) if (!names.some((n) => sameCard(n, i.name))) names.push(i.name);
   const out: CardBalance[] = [];
-  for (const name of names) {
-    const paid = txns.filter((x) => isCardPayment(x) && x.card && sameCard(x.card, name)).sort((a, b) => b.ts.localeCompare(a.ts))[0];
-    const since = cardSpend(txns, name, paid?.ts ?? null, null);
-    if (!since.length) continue;
+  for (const found of names) {
+    const info = cardInfoFor(infos, found);
+    const name = info?.name ?? found;
+    const paid = paymentsFor(txns, name).sort((a, b) => b.ts.localeCompare(a.ts))[0];
+    const since = cardSpend(txns, name, (x) => !paid || x.ts > paid.ts);
+    if (!since.length && !info) continue;
     out.push({
       name,
       spent: net(since),
       count: since.length,
-      since: paid ? nextDay(paid.day) : since.map((x) => x.day).sort()[0],
+      since: paid ? nextDay(paid.day) : since.map((x) => x.day).sort()[0] ?? today ?? '',
       lastPayment: paid ? { day: paid.day, amount: paid.amount } : null,
+      ...(info && today ? { bill: cardBill(txns, info, today), info } : {}),
     });
   }
   return out.sort((a, b) => b.spent - a.spent);
 }
 
 /**
- * Checks a card bill payment against what was logged on that card since the payment before it (for the AI to relay).
- * Statement dates aren't known, so a difference can be fine: purchases after the statement closed, interest or fees,
- * or purchases that were never logged.
+ * Checks a card bill payment against what was logged (for the AI to relay). With the card's statement day: against the
+ * statement it pays. Without: against the purchases since the payment before, where a difference can be fine
+ * (purchases after the statement closed, interest or fees) or mean something wasn't logged.
  */
-export function cardPaymentCheck(txns: Txn[], payment: Txn): string {
+export function cardPaymentCheck(txns: Txn[], payment: Txn, infos: CardInfo[] = []): string {
   if (!payment.card) return 'Which card this bill paid is unknown: ask the user and set it with money_edit (card), so it can be checked against the purchases.';
   const card = payment.card;
-  const before = txns.filter((x) => isCardPayment(x) && x.id !== payment.id && x.card && sameCard(x.card, card) && x.ts < payment.ts).sort((a, b) => b.ts.localeCompare(a.ts))[0];
-  const spend = cardSpend(txns, card, before?.ts ?? null, payment.ts);
+  const info = cardInfoFor(infos, card);
+  if (info) {
+    const s = statementDates(info, payment.day);
+    const on = cardSpend(txns, info.name, (x) => x.day >= s.opened && x.day <= s.closed);
+    const earlier = paymentsFor(txns, info.name).filter((x) => x.id !== payment.id && x.day > s.closed && x.ts < payment.ts);
+    const paid = Math.round((payment.amount + net(earlier)) * 100) / 100;
+    const logged = net(on);
+    const head = `${info.name} statement ${s.opened} to ${s.closed} (due ${s.due}): purchases logged ${baht(logged)} (${on.length}). Paid ${baht(paid)}${earlier.length ? ` including ${baht(net(earlier))} paid earlier` : ''}.`;
+    if (!on.length) return `${head} Nothing was logged on that statement, so the bill can't be checked.`;
+    const diff = Math.round((paid - logged) * 100) / 100;
+    if (Math.abs(diff) < 1) return `${head} It matches.`;
+    return diff > 0
+      ? `${head} ${baht(diff)} more than logged: maybe purchases that weren't logged, interest or fees.`
+      : `${head} ${baht(-diff)} less than logged: a partial payment (the rest is still due by ${s.due}), or a refund that wasn't logged.`;
+  }
+  const before = paymentsFor(txns, card).filter((x) => x.id !== payment.id && x.ts < payment.ts).sort((a, b) => b.ts.localeCompare(a.ts))[0];
+  const spend = cardSpend(txns, card, (x) => (!before || x.ts > before.ts) && x.ts <= payment.ts);
   const logged = net(spend);
   const from = before ? `since the previous payment (${before.day})` : 'before this payment';
   if (!spend.length) return `No purchases on ${card} were logged ${from}, so the bill can't be checked.`;
@@ -257,11 +343,75 @@ export function cardPaymentCheck(txns: Txn[], payment: Txn): string {
       : diff > 0
         ? `The bill is ${baht(diff)} more: maybe purchases that weren't logged, interest or fees.`
         : `The bill is ${baht(-diff)} less: maybe purchases made after the statement closed (they'll be on the next bill), or a partial payment.`;
-  return `Purchases logged on ${card} ${from}: ${baht(logged)} (${spend.length}). This payment: ${baht(payment.amount)}. ${verdict}`;
+  return `Purchases logged on ${card} ${from}: ${baht(logged)} (${spend.length}). This payment: ${baht(payment.amount)}. ${verdict} (Tell me the card's statement and due days to check bills exactly.)`;
+}
+
+const shortDay = (day: string) => {
+  const [, m, d] = dayParts(day);
+  return lang() === 'th' ? `${d} ${MONTHS_TH[m - 1]}` : `${d} ${MONTHS[m - 1]}`;
+};
+
+/** One line about a card's latest statement: amount, due date, and whether it's paid. */
+export function billLine(c: CardBalance, today: string): string {
+  const b = c.bill!;
+  const left = daysBetween(today, b.due);
+  const status =
+    b.paid > 0
+      ? t(`paid ${baht(Math.round(b.paid))} ✅`, `จ่ายแล้ว ${baht(Math.round(b.paid))} ✅`)
+      : left < 0
+        ? t(`⚠️ overdue, no payment logged`, `⚠️ เลยกำหนด ยังไม่มีการจ่ายที่บันทึกไว้`)
+        : left === 0
+          ? t('due today', 'ครบกำหนดวันนี้')
+          : t(`due in ${left} day(s)`, `อีก ${left} วันครบกำหนด`);
+  return t(
+    `💳 ${c.name}: statement to ${shortDay(b.closed)} ${baht(Math.round(b.amount))} (${b.count}), due ${shortDay(b.due)}: ${status}. Next statement so far ${baht(Math.round(b.next))}.`,
+    `💳 ${c.name}: รอบตัดถึง ${shortDay(b.closed)} ${baht(Math.round(b.amount))} (${b.count} รายการ) ครบกำหนด ${shortDay(b.due)}: ${status} · รอบถัดไปตอนนี้ ${baht(Math.round(b.next))}`,
+  );
+}
+
+/**
+ * Bill reminders for the evening money check: from a few days before the due date until a payment for the card is
+ * logged (and for up to a week after the due date). Only statements with purchases logged on them.
+ */
+export function cardDueReminders(store: Store, chatKey: string, now: Date, timeZone: string): string[] {
+  const infos = store.budget(chatKey).cards ?? [];
+  if (!infos.length) return [];
+  const today = localClock(now, timeZone).day;
+  const out: string[] = [];
+  for (const info of infos) {
+    const b = cardBill(store.money(chatKey), info, today);
+    if (b.amount <= 0 || b.paid > 0) continue;
+    const left = daysBetween(today, b.due);
+    if (left > (info.remindDays ?? DEFAULT_REMIND_DAYS) || left < -7) continue;
+    const when = left > 0 ? t(`is due in ${left} day(s), on ${shortDay(b.due)}`, `จะครบกำหนดในอีก ${left} วัน (${shortDay(b.due)})`) : left === 0 ? t('is due today', 'ครบกำหนดวันนี้') : t(`was due on ${shortDay(b.due)}: no payment logged yet`, `เลยกำหนดเมื่อ ${shortDay(b.due)} แล้ว ยังไม่มีการจ่ายที่บันทึกไว้`);
+    out.push(
+      t(
+        `${left < 0 ? '⚠️' : '💳'} The ${info.name} bill ${when}. Purchases logged on the statement to ${shortDay(b.closed)}: ${baht(b.amount)} (${b.count}). Tell me when you've paid it ("paid the ${info.name} bill").`,
+        `${left < 0 ? '⚠️' : '💳'} บิลบัตร ${info.name} ${when} รายการในรอบตัดถึง ${shortDay(b.closed)}: ${baht(b.amount)} (${b.count} รายการ) จ่ายแล้วบอกได้เลย ("จ่ายบิล ${info.name} แล้ว")`,
+      ),
+    );
+  }
+  return out;
+}
+
+/** Cleans a card's dates from the user or the app: days 1-31, reminders 0-14 days ahead. Null if not usable. */
+export function cleanCardInfo(name: string, statementDay: unknown, dueDay: unknown, remindDays?: unknown): CardInfo | null {
+  const s = Math.round(Number(statementDay));
+  const d = Math.round(Number(dueDay));
+  const r = remindDays === undefined || remindDays === null || remindDays === '' ? undefined : Math.round(Number(remindDays));
+  const n = name.trim().slice(0, 60);
+  if (!n || !(s >= 1 && s <= 31) || !(d >= 1 && d <= 31) || (r !== undefined && !(r >= 0 && r <= 14))) return null;
+  return { name: n, statementDay: s, dueDay: d, ...(r !== undefined && r !== DEFAULT_REMIND_DAYS ? { remindDays: r } : {}) };
+}
+
+/** Sets (or with null, removes) a card's dates; the same card under another name is replaced. */
+export function setCardInfo(store: Store, chatKey: string, name: string, info: CardInfo | null) {
+  const rest = (store.budget(chatKey).cards ?? []).filter((c) => !sameCard(c.name, name));
+  store.updateBudget(chatKey, { cards: info ? [...rest, info] : rest.length ? rest : undefined });
 }
 
 /** Lines for reports: spending by how it was paid, and what's on each card. */
-export function methodLines(inPeriod: Txn[], all: Txn[]): string[] {
+export function methodLines(inPeriod: Txn[], all: Txn[], infos: CardInfo[] = [], today?: string): string[] {
   const lines: string[] = [];
   const split = byMethod(inPeriod);
   if (split.length && !(split.length === 1 && split[0].method === null)) {
@@ -272,7 +422,12 @@ export function methodLines(inPeriod: Txn[], all: Txn[]): string[] {
           .join(' · '),
     );
   }
-  for (const c of cardBalances(all)) {
+  if (!all.length) return lines;
+  for (const c of cardBalances(all, infos, today)) {
+    if (c.bill && today) {
+      lines.push(billLine(c, today));
+      continue;
+    }
     lines.push(
       t(
         `💳 ${c.name}: ${baht(Math.round(c.spent))} on the card since ${c.since} (${c.count})${c.lastPayment ? `; last bill paid ${baht(c.lastPayment.amount)} on ${c.lastPayment.day}` : ''}`,
@@ -443,7 +598,7 @@ export function report(store: Store, chatKey: string, now: Date, timeZone: strin
     lines.push(`• ${labelOf(cat)} ${baht(Math.round(amount))}${limit ? ` / ${baht(limit)} (${pct(amount, limit)}%)${amount > limit ? ' ⚠️' : ''}` : ''}`);
   }
   for (const [cat, limit] of Object.entries(budget.categories ?? {})) if (!sum.byCategory[cat] && !opts.category) lines.push(`• ${labelOf(cat)} ฿0 / ${baht(limit)}`);
-  if (!opts.category) lines.push(...methodLines(txns, current ? store.money(chatKey) : []));
+  if (!opts.category) lines.push(...methodLines(txns, current ? store.money(chatKey) : [], budget.cards, today));
   const moved = Object.entries(sum.moved);
   if (moved.length) lines.push(`${t('Not counted as spending', 'ไม่นับเป็นรายจ่าย')}: ${moved.map(([c, a]) => `${labelOf(c)} ${baht(Math.round(a))}`).join(' · ')}`);
   const foreign = Object.entries(sum.foreign);

@@ -115,6 +115,7 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | `/budget edit 12 food` | Change a transaction's category |
 | `/budget paid 12 card KTC x1234` | How it was paid: `card` (and which card), `bank`, `wallet` or `cash` |
 | `/budget cards` | What's on each credit card since its last bill payment |
+| `/budget card KTC x1234 statement 5 due 25` | A card's statement and due days, for bill reminders (`remind 5` to start 5 days before; `/budget card KTC off` forgets them) |
 | `/budget remove 12` | Delete a transaction |
 | `/budget scan [days]` | Read receipts, card alerts, bills and salary from Gmail (default 30 days) |
 
@@ -331,6 +332,16 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
 - Cards are matched by their last 4 digits (or the issuer's name when there are none), so "KTC x1234" and
   "KTC VISA ****1234" are the same card.
 - Fix one with `/budget paid 12 cash`, `/budget paid 12 card UOB x5678`, by telling Runa, or in the app.
+- **Statement and due days:** tell Runa "KTC x1234 closes on the 5th, due on the 25th", use
+  `/budget card KTC x1234 statement 5 due 25`, or tap 🗓️ under the card in the app. Then:
+  - **Bill reminders** come with the evening money check, from 3 days before the due date (`remind 5` for 5 days),
+    with the amount logged on that statement. They stop once a payment for the card is logged, and turn into an overdue
+    warning for up to a week after the due date. Statements with nothing logged on them don't remind.
+  - **Bill checks** compare a payment with the purchases on the statement it pays (purchases up to and including the
+    statement day). Purchases made after the statement closed go on the next one, so they no longer show as a mismatch.
+  - `/budget`, `/budget cards` and the app show each card's latest statement (amount, due date, paid or not) and what's
+    on the next one so far.
+  - A day past the end of the month counts as the last day (the 31st in February is the 28th or 29th).
 
 ### 9.4 From your email
 - `/budget scan` (or `/budget scan 90`) reads Gmail for:
@@ -788,8 +799,8 @@ watch data for the last 14 days (steps, and sleep by stage: deep, REM, light, aw
 name, brand or barcode; 🗑 deletes).
 
 **Money**: a budget month (‹ › for earlier ones): spent against the budget, income, spending by day, by category
-(tap a category to see only its transactions) and each category's own budget. **On your credit cards** shows what's
-on each card since its last bill payment, and **How you paid** splits the spending into card, bank / QR, e-wallet, cash
+(tap a category to see only its transactions) and each category's own budget. **On your credit cards** shows each card's latest
+statement and its due date (🗓️ sets the statement and due days), or what's on it since its last bill payment, and **How you paid** splits the spending into card, bank / QR, e-wallet, cash
 and not set (tap one to see its transactions). Change a transaction's category or how it was paid (picking a card asks
 which one) from its menus, or 🗑 delete it. **Scan email now** reads the last 14 days of receipts, card alerts and bills from Gmail.
 
