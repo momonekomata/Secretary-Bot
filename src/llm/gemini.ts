@@ -7,6 +7,29 @@ import { MAX_STEPS, OUT_OF_STEPS, type Provider, type TurnRequest, type TurnResu
 /** The one SDK call the provider needs; injectable for tests. */
 export type GenerateContent = (params: GenerateContentParameters) => Promise<GenerateContentResponse>;
 
+/** How long one Gemini call may take before it's given up: chat steps, and speech (a long reply takes longer to say). */
+export const GEMINI_TIMEOUT_MS = 150_000;
+export const GEMINI_VOICE_TIMEOUT_MS = 180_000;
+
+/**
+ * Gives up on a call that hasn't answered in `ms`. The SDK sets no limit of its own, so one connection left hanging
+ * would keep her silent, and every later message in that chat would wait behind it. The call is also asked to stop.
+ */
+export function withTimeout(generate: GenerateContent, ms: number, what = 'Gemini'): GenerateContent {
+  return (params) => {
+    const controller = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error(`${what} didn't answer within ${Math.round(ms / 1000)} s`));
+      }, ms);
+    });
+    const call = generate({ ...params, config: { ...params.config, abortSignal: controller.signal } });
+    return Promise.race([call, late]).finally(() => clearTimeout(timer));
+  };
+}
+
 export function geminiGenerate(apiKey: string): GenerateContent {
   const ai = new GoogleGenAI({ apiKey });
   return (params) => ai.models.generateContent(params);

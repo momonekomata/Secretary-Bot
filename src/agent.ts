@@ -160,6 +160,11 @@ export class Agent {
   /** Samsung Health data: live from Health Sync's Drive folders (when Google Drive is connected) plus the stored history. */
   readonly health: HealthData;
   private readonly locks = new Map<string, Promise<unknown>>();
+  /**
+   * How long a message waits for the one before it in the same chat. Each AI call has its own time limit, so this is
+   * a safety net: if a turn is still stuck after this, the next message is answered anyway instead of never.
+   */
+  lockWaitMs = 6 * 60_000;
 
   constructor(
     private readonly cfg: Config,
@@ -368,8 +373,20 @@ export class Agent {
 
   /** Runs one user message through the agent. Messages from the same chat are handled one at a time. */
   reply(input: Incoming): Promise<string> {
-    const prev = this.locks.get(input.chatKey) ?? Promise.resolve();
-    const run = prev.catch(() => undefined).then(() => this.turn(input));
+    const prev = this.locks.get(input.chatKey);
+    let timer: NodeJS.Timeout | undefined;
+    const waited = prev
+      ? Promise.race([
+          prev.catch(() => undefined),
+          new Promise<void>((r) => {
+            timer = setTimeout(() => {
+              console.warn(`Agent: the previous message in ${input.chatKey} is still running after ${Math.round(this.lockWaitMs / 60_000)} min; answering the next one anyway.`);
+              r();
+            }, this.lockWaitMs);
+          }),
+        ]).finally(() => clearTimeout(timer))
+      : Promise.resolve();
+    const run = waited.then(() => this.turn(input));
     this.locks.set(input.chatKey, run);
     run
       .finally(() => {

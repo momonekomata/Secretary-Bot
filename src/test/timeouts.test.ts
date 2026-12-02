@@ -1,0 +1,72 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { GenerateContentResponse } from '@google/genai';
+import { Agent } from '../agent';
+import { withTimeout, type GenerateContent } from '../llm/gemini';
+import type { Provider } from '../llm/types';
+import { VertexGemini } from '../llm/vertex';
+import { Store } from '../store';
+import { Telegram } from '../telegram';
+import { NOW, testConfig } from './helpers';
+
+/** A fetch that never answers, until the call's signal gives up on it. */
+const hangingFetch = (_input: unknown, init?: RequestInit) =>
+  new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)));
+
+describe('A connection left hanging does not keep her silent', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('gives up on a Telegram call that never answers, and the retry gets through', async () => {
+    let calls = 0;
+    vi.stubGlobal('fetch', (input: unknown, init?: RequestInit) => (calls++ === 0 ? hangingFetch(input, init) : Promise.resolve(Response.json({ ok: true, result: {} }))));
+    const logs: string[] = [];
+    const tg = new Telegram({ ...testConfig().telegram, token: 't', apiUrl: '' }, {} as never, (...a) => logs.push(a.join(' ')));
+    tg.retryMs = [0];
+    tg.timeoutMs = 30;
+    await tg.send('1', 'hi');
+    expect(calls).toBe(2);
+    expect(logs[0]).toContain('Telegram sendMessage: no answer within');
+  });
+
+  it('ends a stuck poll with an error, so the poll loop starts a new one', async () => {
+    vi.stubGlobal('fetch', hangingFetch);
+    const tg = new Telegram({ ...testConfig().telegram, token: 't', apiUrl: '' }, {} as never, () => undefined);
+    tg.timeoutMs = 30;
+    tg.pollSeconds = 0;
+    await expect((tg as unknown as { call: (m: string, b: unknown) => Promise<unknown> }).call('getUpdates', {})).rejects.toThrow(/getUpdates: no answer within/);
+  });
+
+  it('gives up on a Gemini call that never answers, and asks it to stop', async () => {
+    let signal: AbortSignal | undefined;
+    const stuck: GenerateContent = (p) => {
+      signal = p.config?.abortSignal;
+      return new Promise(() => undefined);
+    };
+    await expect(withTimeout(stuck, 20)({ model: 'm', contents: 'hi' })).rejects.toThrow("Gemini didn't answer within 0 s");
+    expect(signal?.aborted).toBe(true);
+    const quick: GenerateContent = async () => ({ text: 'ok' }) as GenerateContentResponse;
+    expect((await withTimeout(quick, 1000)({ model: 'm', contents: 'hi', config: { temperature: 1 } })).text).toBe('ok');
+  });
+
+  it('uses the API key when Vertex AI does not answer in time', async () => {
+    const setup = { keyFile: 'k.json', project: 'p', location: 'global' };
+    const logs: string[] = [];
+    const vertex = new VertexGemini(setup, (...a) => logs.push(a.join(' ')), { models: { generateContent: () => new Promise(() => undefined) } } as never);
+    const res = await vertex.generate(async () => ({ text: 'from the key' }) as GenerateContentResponse, 20)({ model: 'm', contents: 'hi' });
+    expect(res.text).toBe('from the key');
+    expect(logs[0]).toContain("Vertex AI didn't answer within");
+  });
+
+  it('answers the next message in a chat even if the one before it is stuck', async () => {
+    let n = 0;
+    const provider: Provider = {
+      run: () => (n++ === 0 ? new Promise(() => undefined) : Promise.resolve({ text: 'answer to the second message' })),
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const agent = new Agent(testConfig(), new Store(null), { gemini: provider }, null, () => NOW);
+    agent.lockWaitMs = 30;
+    void agent.reply({ chatKey: 'telegram:1', text: 'list my subscriptions' });
+    expect(await agent.reply({ chatKey: 'telegram:1', text: 'hello?' })).toContain('answer to');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('still running'));
+    warn.mockRestore();
+  });
+});
