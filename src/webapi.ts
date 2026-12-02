@@ -9,7 +9,7 @@ import { bodyNumbers, totals as foodTotals } from './health';
 import { lang, t } from './i18n';
 import { dueLessons, quizPrompt } from './lessons';
 import { cleanLoan, findLoan, loanStatus, setLoan } from './loans';
-import { findSubscriptions, monthSummary } from './insights';
+import { allSubscriptions, cleanSubscription, monthSummary, setSubscription } from './insights';
 import { byMethod, cardBalances, cardOf, cleanCardInfo, cleanPayeeLimit, payeeSpent, setCardInfo, setPayeeLimit, CATEGORY_KEYS, findMethod, flowOf, labelOf, methodLabel, methodOf, PAY_METHOD_KEYS, periodOf, totals as moneyTotals } from './money';
 import type { Pictures } from './pictures';
 import { DEFAULT_NAG_MINUTES, DEFAULT_STOP_AT, isDoneOn, markDone } from './reminders';
@@ -594,7 +594,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
               loanNames: (budget.loans ?? []).map((l) => l.name),
               accounts: back === 0 ? accountStatuses(store, user.chatKey).map((s) => ({ name: s.account.name, balance: s.balance, told: s.told, toldAt: s.toldAt, moves: s.moves })) : [],
               payees: (budget.payees ?? []).map((x) => ({ name: x.name, words: x.words, limit: x.limit, spent: Math.round(payeeSpent(inPeriod, x)) })),
-              subscriptions: back === 0 ? findSubscriptions(all, today) : [],
+              subscriptions: back === 0 ? allSubscriptions(store, user.chatKey, today) : [],
               cards: back === 0 ? cardBalances(all, budget.cards, localClock(at, tz).day).map((c) => ({ ...c, spent: Math.round(c.spent) })) : [],
               daily,
               txns: inPeriod
@@ -685,6 +685,23 @@ export function apiRoutes(deps: ApiDeps): Route[] {
           const limit = cleanPayeeLimit(String(body.words ?? '') || name, body.limit, name);
           if (!limit) throw new HttpError(400, t('Give the shop names and a monthly limit in THB', 'ใส่ชื่อร้านและวงเงินต่อเดือนเป็นบาท'));
           setPayeeLimit(store, user.chatKey, limit.name, limit);
+          return { json: { ok: true } };
+        },
+      },
+      {
+        // A subscription the user pays; remove: true forgets the one with that name.
+        method: 'PUT',
+        path: '/subscriptions',
+        run: ({ user, body }) => {
+          const name = String(body.name ?? '').trim();
+          if (!name) throw new HttpError(400, t('Which subscription?', 'ค่าสมาชิกอะไร?'));
+          if (body.remove === true) {
+            setSubscription(store, user.chatKey, name, null);
+            return { json: { ok: true } };
+          }
+          const sub = cleanSubscription(name, body.amount, body.cadence, body.date);
+          if (!sub) throw new HttpError(400, t('Give the name, the amount and a charge date', 'ใส่ชื่อ จำนวนเงิน และวันที่เรียกเก็บ'));
+          setSubscription(store, user.chatKey, sub.name, sub);
           return { json: { ok: true } };
         },
       },

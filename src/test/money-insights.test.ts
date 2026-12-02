@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Agent } from '../agent';
 import { Briefings } from '../briefings';
 import { runCommand } from '../commands';
-import { findSubscriptions, monthEndSummary, monthSummary, subscriptionsText } from '../insights';
+import { findSubscriptions, monthEndSummary, monthSummary, newSubscriptionNotes, subscriptionReminders, subscriptionsText } from '../insights';
 import { budgetAlerts, cardDueReminders, report } from '../money';
 import { Store } from '../store';
 import { runTool } from '../tools';
@@ -116,13 +116,53 @@ describe('repeating charges', () => {
       ['Cloud Storage Co', 'yearly', 2, '2027-06-10', false],
       ['Old Gym', 'monthly', 3, '2026-09-05', true],
     ]);
-    const text = subscriptionsText(store.money(chat), NOW, TZ);
+    const text = subscriptionsText(store, chat, NOW, TZ);
     expect(text).toContain('• StreamFlix ฿419 monthly (4×), last 3 Nov, next about 3 Dec');
     expect(text).toContain('• Cloud Storage Co ฿1,200 yearly (2×), last 10 Jun, next about 10 Jun');
     expect(text).toContain('About ฿519 a month together (฿6,228 a year).');
     expect(text).toContain('Seem to have stopped: Old Gym (last 5 Aug).');
     expect(text).not.toContain('Fresh Mart');
     expect(await command('/subscriptions')).toBe(text);
+  });
+});
+
+describe('subscriptions the user tells about', () => {
+  it('are saved from chat or a command, listed with their charges, and reminded the evening before', async () => {
+    const { store, tool, log, command } = setup();
+    expect(await command('/subscriptions add StreamFlix 419')).toContain('Tell me about a subscription');
+    expect(await command('/subscriptions add StreamFlix 419 8')).toContain('📌 Saved: StreamFlix ฿419, next charge 2026-11-08.');
+    expect((await tool('subscription_set', { name: 'Cloud Storage Co', amount: 1200, cadence: 'yearly', next_date: '2027-06-10', remove: false })).content).toContain('Saved: Cloud Storage Co 1200 THB yearly, next charge 2027-06-10.');
+    expect((await tool('subscription_set', { name: 'Music App', amount: 0, cadence: 'monthly', next_date: '2026-11-20', remove: false })).isError).toBe(true);
+    await log({ date: '2026-10-08', amount: 419, category: 'subscriptions', payee: 'STREAMFLIX.COM' });
+    const text = await command('/subscriptions');
+    expect(text).toContain('• 📌 StreamFlix ฿419 monthly on day 8, next 8 Nov (last charge logged 8 Oct)');
+    expect(text).toContain('• 📌 Cloud Storage Co ฿1,200 yearly on 10 Jun, next 10 Jun (no charge logged yet)');
+    expect(text).toContain('About ฿519 a month together');
+
+    // The evening before (7 Nov, 21:00): once.
+    const evening = at('2026-11-07', 21);
+    expect(subscriptionReminders(store, chat, evening, TZ)).toEqual(["🔁 Charged tomorrow: StreamFlix ฿419. Make sure there's enough on the card or account."]);
+    expect(subscriptionReminders(store, chat, evening, TZ)).toEqual([]);
+    // Not when the charge is already logged.
+    await log({ date: '2026-12-07', amount: 419, category: 'subscriptions', payee: 'StreamFlix' });
+    expect(subscriptionReminders(store, chat, at('2026-12-07', 21), TZ)).toEqual([]);
+    expect(await command('/subscriptions remove streamflix')).toContain('Forgot StreamFlix.');
+    expect(store.budget(chat).subscriptions?.map((x) => x.name)).toEqual(['Cloud Storage Co']);
+  });
+
+  it('remind about ones found in the log, and tell when a new one is spotted', async () => {
+    const { store, log } = setup();
+    for (const d of ['2026-09-03', '2026-10-03']) await log({ date: d, amount: 419, category: 'subscriptions', payee: 'StreamFlix' });
+    expect(newSubscriptionNotes(store, chat, NOW, TZ)).toEqual([]); // the first time: what's there is taken as known
+    for (const d of ['2026-09-20', '2026-10-20']) await log({ date: d, amount: 99, category: 'subscriptions', payee: 'Music App' });
+    expect(newSubscriptionNotes(store, chat, NOW, TZ)).toEqual([
+      "🔁 New repeating charge spotted: Music App ฿99 a month (2 charges, last 20 Oct). I'll remind you the evening before the next one, about 20 Nov. /subscriptions lists them all.",
+    ]);
+    expect(newSubscriptionNotes(store, chat, NOW, TZ)).toEqual([]);
+    expect(subscriptionReminders(store, chat, at('2026-11-02', 21), TZ)).toEqual(["🔁 Charged tomorrow: StreamFlix ฿419 (likely, from past charges). Make sure there's enough on the card or account."]);
+    const cfg = testConfig();
+    const agent = new Agent(cfg, store, { gemini: echoProvider('ok').provider }, null, () => at('2026-11-19', 21));
+    expect(await new Briefings(cfg, store, agent, () => at('2026-11-19', 21)).moneyCheck(chat, false)).toContain('🔁 Charged tomorrow: Music App ฿99 (likely, from past charges).');
   });
 });
 

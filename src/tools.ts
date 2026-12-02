@@ -13,7 +13,7 @@ import { usdaLine, usdaSearch } from './nutrition';
 import { fetchThaiFcd, saveThaiFcd, thaiFcdRef } from './thaifcd';
 import { cleanLoan, findLoan, loanLine, loanPaymentNote, loanStatus, setLoan } from './loans';
 import { accountLine, accountsLine, accountStatuses, cleanAccountName, findAccount, sameAccount, setAccount, touchedAccounts } from './accounts';
-import { monthSummary, subscriptionsText } from './insights';
+import { cleanSubscription, monthSummary, nextCharge, setSubscription, subscriptionsText } from './insights';
 import { anchorFromStatement, checkStatement, saveCardStatement, type StatementInput } from './statements';
 import { budgetAlerts, cardPaymentCheck, cleanCardInfo, cleanPayeeLimit, payeeSpent, periodOf, setPayeeLimit, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, newBatch, sumNumbers, report, scanEmail, scanSummary, txnLine } from './money';
 import { fetchNews, formatNews } from './news';
@@ -405,6 +405,19 @@ const MONEY: ToolSpec[] = [
       name: str('What to call it, e.g. "Game top-ups".'),
       words: strList('Payee names to count, as they appear in the log or on statements, e.g. ["GameCo", "GAMEPAY"].'),
       amount: num('Monthly limit in THB; 0 removes it.'),
+    }),
+  },
+  {
+    name: 'subscription_set',
+    description:
+      'Save a subscription the user pays (a streaming service, an app, a membership, a phone plan): its name, amount and when it is charged. ' +
+      'The user is reminded the evening before each charge, and it is listed with the repeating charges found in the log. remove: true forgets it.',
+    parameters: obj({
+      name: str('The service as it appears on the bill or card statement when known, e.g. "Netflix".'),
+      amount: num('Amount per charge, THB.'),
+      cadence: { type: 'string', enum: ['monthly', 'yearly'], description: 'How often it is charged.' },
+      next_date: str('A charge date, YYYY-MM-DD (the next one, or any past one): its day (and month, for yearly) is what counts. Ask if the user did not say.'),
+      remove: { type: 'boolean', description: 'Forget this subscription instead.' },
     }),
   },
   {
@@ -1204,9 +1217,20 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         const spent = payeeSpent(ctx.store.money(ctx.chatKey).filter((x) => x.day >= p.from && x.day < p.to), limit);
         return ok(`Saved: ${limit.name} (${limit.words.join(', ')}) limited to ${limit.limit} THB a month. This budget month so far: ${spent} THB. The user is warned at 80% and when it's passed.`);
       }
+      case 'subscription_set': {
+        if (a.remove === true) {
+          const gone = setSubscription(ctx.store, ctx.chatKey, String(a.name ?? ''), null);
+          return gone ? ok(`Forgot ${gone.name}.`) : fail(`No saved subscription called "${a.name}".`);
+        }
+        const sub = cleanSubscription(a.name, a.amount, a.cadence, a.next_date);
+        if (!sub) return fail('Give the name, an amount above 0 and a charge date (YYYY-MM-DD).');
+        const old = setSubscription(ctx.store, ctx.chatKey, sub.name, sub);
+        const today = localClock(now, tz).day;
+        return ok(`${old ? 'Updated' : 'Saved'}: ${sub.name} ${sub.amount} THB ${sub.cadence}, next charge ${nextCharge(sub, today)}. The user is reminded the evening before each charge.`);
+      }
       case 'money_insights':
         if (a.what === 'month_summary') return ok(monthSummary(ctx.store, ctx.chatKey, now, tz, Math.max(1, Math.min(24, Number(a.months_back) || 1))) ?? 'Nothing was logged that month.');
-        return ok(subscriptionsText(ctx.store.money(ctx.chatKey), now, tz));
+        return ok(subscriptionsText(ctx.store, ctx.chatKey, now, tz));
       case 'statement_check': {
         const day = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? '')) ? String(v) : '');
         const kind = a.kind === 'account' ? 'account' : 'card';
