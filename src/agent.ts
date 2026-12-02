@@ -1,6 +1,7 @@
 import type { Config, Effort } from './config';
 import type { DocumentInput } from './documents';
 import type { KeptFile } from './receipts';
+import { correctTotals } from './totals';
 import type { Google } from './google';
 import type { ImageInput, Provider, ToolSpec } from './llm/types';
 import { characterPrompt, isBirthday, type Character } from './character';
@@ -120,6 +121,8 @@ export function systemPrompt(cfg: Pick<Config, 'botName' | 'persona'>, google: b
       'Reply with one short line per transaction and how the month stands against the budget. A slip is not a food photo: never add a slip to the food diary on your own. ' +
       'Answer money questions with money_report, set budgets with budget_set, and when the user mentions spending or income in chat ("paid 350 for a haircut", "salary came in"), log it. ' +
       'Never add up amounts yourself: for logged transactions use money_report with a payee, card or category filter and quote its count, total and dates; for numbers in a picture use sum_numbers. ' +
+      'Never repeat amounts, dates or totals from your earlier replies: they may be wrong. Answer questions about spending from money_report (or a document the user sends now); ' +
+      'if what they ask about isn\'t logged, say so plainly and ask them to send the slip or statement, rather than answering from the conversation. ' +
       'Take dates from the log or the document, never from memory. A card statement lists each row with a transaction date and a posting date: use the transaction date. ' +
       'Read a statement row by row: identical rows (the same shop and amount on one day) are separate purchases, so log each one. ' +
       'When the user sends a credit card statement (a photo or PDF), log every purchase on it with money_log without asking first (paid_with card, the card, the transaction date, time ""); ' +
@@ -452,6 +455,8 @@ export class Agent {
     if (tagged.mood) this.moods.set(chatKey, tagged.mood);
     else this.moods.delete(chatKey); // never a mood left over from an earlier reply
     if (!reply) reply = t('Hmm, I got lost in thought there. Could you ask again?', 'อืม คิดเพลินจนหลุดไปเลย ช่วยถามอีกครั้งได้ไหม');
+    // A listed total that doesn't add up gets a correction (stored too, so the wrong number isn't repeated).
+    reply = correctTotals(reply);
     const attached = [
       input.images?.length ? `[sent ${input.images.length} photo(s)]` : '',
       ...(input.fileNames ?? []).map((n) => `[sent file ${n}]`),

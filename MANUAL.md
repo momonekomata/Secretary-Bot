@@ -332,7 +332,7 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
 - `/budget start 25` makes the budget month run from payday to payday.
 - **Warnings** come at 80% and 100% of any budget, once each per month: right after logging, and in the 21:00 check.
 - The morning briefing includes yesterday's spending and the month so far.
-- **Totals for one shop or card:** ask "how much did I spend at Grab this month?" or "what's on my KTC card?". Runa filters the log by shop or card and quotes the exact count, total and per-day amounts worked out by the bot (it never adds the numbers up itself), with every matching transaction listed so you can check them. Amounts read from a picture that aren't logged are added up the same way.
+- **Totals for one shop or card:** ask "how much did I spend at Grab this month?" or "what's on my KTC card?". Runa filters the log by shop or card and quotes the exact count, total and per-day amounts worked out by the bot (it never adds the numbers up itself), with every matching transaction listed so you can check them. Amounts read from a picture that aren't logged are added up the same way. Any reply that lists amounts and states a total is also checked by the bot: if the total is wrong, a 🧮 correction with the right sum is added under it. She only answers about spending from what's logged; if it isn't logged she says so and asks for the slip or statement.
 
 ### 9.3a Credit cards and how you paid
 - **Each purchase counts once, when you make it.** Paying the card bill later is 💳 card_payment, which isn't spending

@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import { Agent } from '../agent';
+import { Store } from '../store';
+import { checkTotals, correctTotals } from '../totals';
+import { echoProvider, NOW, testConfig } from './helpers';
+
+/** Made-up shops and amounts only. */
+const wrongList = [
+  'Here are the 9 Game Store items this cycle!',
+  '',
+  ...Array.from({ length: 4 }, () => '• 03/11/69: ฿500.00'),
+  '• 03/11/69: ฿500.00 (500-baht pack, 5 times = ฿2,500)',
+  '• 03/11/69: ฿120.00',
+  '• 04/11/69: 60 บาท',
+  '• 04/11/69: ฿60.00',
+  '• 04/11/69: ฿60.00 (60-baht pack, 3 times = ฿180)',
+  '',
+  'รวมทั้งหมด 9 รายการ เป็นเงินทั้งสิ้น **3,300.00 บาท** ถ้วนเลยค่ะ!',
+].join('\n');
+
+describe('totals in replies', () => {
+  it('adds up the listed amounts and catches a wrong total', () => {
+    expect(checkTotals(wrongList)).toEqual([{ count: 9, listed: 2800, claimed: 3300 }]);
+    expect(correctTotals(wrongList)).toContain('🧮 Correction: the 9 amounts listed add up to ฿2,800, not ฿3,300.');
+  });
+
+  it('leaves right totals, counts "× n", and ignores short lists and lines without a total', () => {
+    expect(correctTotals(wrongList.replace('3,300.00', '2,800.00'))).not.toContain('🧮');
+    expect(checkTotals('• Pack ฿500 × 5\n• Pack ฿60 × 3\n• Snack ฿20\nTotal: ฿2,700')).toEqual([]);
+    expect(checkTotals('• ฿100\n• ฿200\nTotal ฿500')).toEqual([]); // two lines: too short to judge
+    expect(checkTotals('• ฿100\n• ฿200\n• ฿300\nThat was a lot of shopping!')).toEqual([]);
+    // Subtotals per day, then a grand total of everything.
+    const days = '• ฿100\n• ฿100\n• ฿100\nDay 1 total ฿300\n• ฿50\n• ฿50\n• ฿50\nDay 2 total ฿150\nTotal for both days: ฿450';
+    expect(checkTotals(days)).toEqual([]);
+  });
+
+  it('corrects the reply the user gets and the one kept in the history', async () => {
+    const store = new Store(null);
+    const agent = new Agent(testConfig(), store, { gemini: echoProvider(wrongList).provider }, null, () => NOW);
+    const reply = await agent.reply({ chatKey: 'telegram:1', text: 'how much at the game store?' });
+    expect(reply).toContain('฿2,800, not ฿3,300');
+    expect(store.history('telegram:1').at(-1)!.text).toContain('฿2,800, not ฿3,300');
+  });
+});
