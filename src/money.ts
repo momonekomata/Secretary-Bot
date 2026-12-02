@@ -493,7 +493,18 @@ export function findDuplicate(existing: Txn[], t: Omit<Txn, 'id'>): Txn | undefi
   );
 }
 
-export function logTxn(store: Store, chatKey: string, input: TxnInput, timeZone: string, now: Date): { txn: Txn; duplicate: boolean } {
+/**
+ * One logging pass (a money_log call, an email scan). Items in it are all real, even when they look alike (ten ฿3,000
+ * top-ups on one day): they're never taken for copies of each other, and each logged entry can stand for only one
+ * item, so re-sending the same statement skips each item once.
+ */
+export interface LogBatch {
+  added: Set<number>;
+  matched: Set<number>;
+}
+export const newBatch = (): LogBatch => ({ added: new Set(), matched: new Set() });
+
+export function logTxn(store: Store, chatKey: string, input: TxnInput, timeZone: string, now: Date, batch: LogBatch = newBatch()): { txn: Txn; duplicate: boolean } {
   const { day, ts } = when(input.date, input.time, timeZone, now);
   const category = CATEGORIES[input.category] ? input.category : findCategory(input.category) ?? 'other';
   const clean = (s?: string) => (s ?? '').trim().slice(0, 120) || undefined;
@@ -525,9 +536,14 @@ export function logTxn(store: Store, chatKey: string, input: TxnInput, timeZone:
     t.card = card;
     if (!method && category !== 'card_payment' && category !== 'refund') t.method = 'card';
   }
-  const dup = findDuplicate(store.money(chatKey), t);
-  if (dup) return { txn: dup, duplicate: true };
-  return { txn: store.addMoney(chatKey, t), duplicate: false };
+  const dup = findDuplicate(store.money(chatKey).filter((x) => !batch.added.has(x.id) && !batch.matched.has(x.id)), t);
+  if (dup) {
+    batch.matched.add(dup.id);
+    return { txn: dup, duplicate: true };
+  }
+  const added = store.addMoney(chatKey, t);
+  batch.added.add(added.id);
+  return { txn: added, duplicate: false };
 }
 
 export function txnLine(x: Txn): string {
@@ -571,12 +587,61 @@ export function totals(txns: Txn[]): Totals {
 const pct = (a: number, b: number) => Math.round((a / b) * 100);
 
 /** A month's report: spending against the budget, by category, plus income and money moved. */
-export function report(store: Store, chatKey: string, now: Date, timeZone: string, opts: { back?: number; from?: string; to?: string; category?: string; list?: boolean } = {}): string {
+/** Whether a transaction's payee or note mentions `text` (any case, spaces ignored). */
+export function mentions(x: Txn, text: string): boolean {
+  const norm = (s: string) => s.toLowerCase().replace(/[\s.,'’-]+/g, '');
+  const want = norm(text);
+  return !!want && [x.payee, x.note ?? ''].some((s) => norm(s).includes(want));
+}
+
+/**
+ * The exact sum of a filtered list, counted here rather than by the AI: the count, the total, and the total per day
+ * (with how many on each day), so "how much did I top up at X" is answered from the log, not from memory.
+ */
+export function matchTotals(txns: Txn[]): string {
+  const thb = txns.filter((x) => !x.currency);
+  const sign = (x: Txn) => (flowOf(x.category) === 'in' ? -1 : 1);
+  const total = Math.round(thb.reduce((n, x) => n + sign(x) * x.amount, 0) * 100) / 100;
+  const days = new Map<string, { n: number; sum: number }>();
+  for (const x of [...thb].sort((a, b) => a.day.localeCompare(b.day))) {
+    const d = days.get(x.day) ?? { n: 0, sum: 0 };
+    d.n += 1;
+    d.sum += sign(x) * x.amount;
+    days.set(x.day, d);
+  }
+  const perDay = [...days].map(([day, d]) => `${shortDay(day)} ${baht(Math.round(d.sum * 100) / 100)} (${d.n})`).join(' · ');
+  return [
+    t(`Matching: ${thb.length} transaction(s), total ${baht(total)}`, `รายการที่ตรง: ${thb.length} รายการ รวม ${baht(total)}`),
+    ...(days.size > 1 ? [`${t('By day', 'รายวัน')}: ${perDay}`] : []),
+  ].join('\n');
+}
+
+/** An exact sum for the AI to quote: the count, the total, and the amounts grouped ("10 × ฿3,000"). */
+export function sumNumbers(nums: number[]): string {
+  const total = Math.round(nums.reduce((n, x) => n + x, 0) * 100) / 100;
+  const groups = new Map<number, number>();
+  for (const n of nums) groups.set(n, (groups.get(n) ?? 0) + 1);
+  const parts = [...groups].sort((a, b) => b[0] - a[0]).map(([n, c]) => `${c} × ${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`);
+  return `${nums.length} number(s), total ${total.toLocaleString('en-US', { maximumFractionDigits: 2 })} = ${parts.join(' + ')}`;
+}
+
+export function report(
+  store: Store,
+  chatKey: string,
+  now: Date,
+  timeZone: string,
+  opts: { back?: number; from?: string; to?: string; category?: string; list?: boolean; payee?: string; card?: string } = {},
+): string {
   const budget = store.budget(chatKey);
   const p: Period = opts.from && opts.to ? { from: opts.from, to: nextDay(opts.to), label: t(`${opts.from} to ${opts.to}`, `${opts.from} ถึง ${opts.to}`) } : periodOf(now, timeZone, budget.startDay, opts.back ?? 0);
   let txns = store.money(chatKey).filter((t) => t.day >= p.from && t.day < p.to);
   if (opts.category) txns = txns.filter((t) => t.category === opts.category);
+  if (opts.payee) txns = txns.filter((t) => mentions(t, opts.payee!));
+  if (opts.card) txns = txns.filter((t) => !!t.card && sameCard(t.card, opts.card!));
+  const filtered = !!(opts.category || opts.payee || opts.card);
   const sum = totals(txns);
+  if (!txns.length && (opts.payee || opts.card))
+    return t(`💰 ${p.label}: nothing logged matches.`, `💰 ${p.label}: ไม่มีรายการที่ตรง`);
   if (!txns.length)
     return t(
       `💰 ${p.label}: nothing logged yet.${store.money(chatKey).length ? '' : ' Send me a payment slip, tell me what you spent, or use /budget scan to read your email.'}`,
@@ -586,7 +651,7 @@ export function report(store: Store, chatKey: string, now: Date, timeZone: strin
   const today = localClock(now, timeZone).day;
   const current = today >= p.from && today < p.to;
   const lines = [`💰 ${p.label}`];
-  if (budget.monthly && !opts.category) {
+  if (budget.monthly && !filtered) {
     const left = budget.monthly - sum.spent;
     const daysLeft = current ? Math.max(1, Math.round((Date.parse(p.to) - Date.parse(today)) / 86_400_000)) : 0;
     lines.push(
@@ -608,16 +673,23 @@ export function report(store: Store, chatKey: string, now: Date, timeZone: strin
     const limit = budget.categories?.[cat];
     lines.push(`• ${labelOf(cat)} ${baht(Math.round(amount))}${limit ? ` / ${baht(limit)} (${pct(amount, limit)}%)${amount > limit ? ' ⚠️' : ''}` : ''}`);
   }
-  for (const [cat, limit] of Object.entries(budget.categories ?? {})) if (!sum.byCategory[cat] && !opts.category) lines.push(`• ${labelOf(cat)} ฿0 / ${baht(limit)}`);
-  if (!opts.category) lines.push(...methodLines(txns, current ? store.money(chatKey) : [], budget.cards, today));
-  if (!opts.category && current) for (const l of budget.loans ?? []) lines.push(loanLine(loanStatus(store.money(chatKey), l, today), today));
+  for (const [cat, limit] of Object.entries(budget.categories ?? {})) if (!sum.byCategory[cat] && !filtered) lines.push(`• ${labelOf(cat)} ฿0 / ${baht(limit)}`);
+  if (!filtered) lines.push(...methodLines(txns, current ? store.money(chatKey) : [], budget.cards, today));
+  if (!filtered && current) for (const l of budget.loans ?? []) lines.push(loanLine(loanStatus(store.money(chatKey), l, today), today));
   const moved = Object.entries(sum.moved);
   if (moved.length) lines.push(`${t('Not counted as spending', 'ไม่นับเป็นรายจ่าย')}: ${moved.map(([c, a]) => `${labelOf(c)} ${baht(Math.round(a))}`).join(' · ')}`);
   const foreign = Object.entries(sum.foreign);
   if (foreign.length) lines.push(`${t('In other currencies', 'สกุลเงินอื่น')}: ${foreign.map(([c, a]) => `${a.toLocaleString('en-US')} ${c}`).join(', ')}`);
   const saved = txns.reduce((n, t) => n + (t.discount ?? 0), 0);
   if (saved) lines.push(t(`Co-pay schemes paid ${baht(saved)} for you.`, `โครงการร่วมจ่ายช่วยออกให้ ${baht(saved)}`));
-  if (opts.list) lines.push('', ...[...txns].sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 40).map(txnLine));
+  if (filtered) lines.push(matchTotals(txns));
+  // A filtered list is listed in full (up to 300), so the user can check every item; the whole month stops at 40.
+  const cap = filtered ? 300 : 40;
+  if (opts.list) {
+    const sorted = [...txns].sort((a, b) => b.ts.localeCompare(a.ts));
+    lines.push('', ...sorted.slice(0, cap).map(txnLine));
+    if (sorted.length > cap) lines.push(t(`…and ${sorted.length - cap} more.`, `…และอีก ${sorted.length - cap} รายการ`));
+  }
   return lines.join('\n');
 }
 
@@ -708,6 +780,8 @@ export async function scanEmail(
   const seen = new Set(store.moneySeen());
   const fresh = found.filter((e): e is typeof e & { id: string } => !!e.id && !seen.has(e.id));
   const result: ScanResult = { emails: fresh.length, added: [], duplicates: 0 };
+  // One pass per email: rows of one email are all real, but a card alert and a receipt for the same payment are one.
+  const perEmail = new Map<string, LogBatch>();
   for (let i = 0; i < fresh.length; i += 8) {
     const batch = await Promise.all(fresh.slice(i, i + 8).map((e) => google.readEmail(e.id)));
     const data = batch
@@ -720,7 +794,7 @@ export async function scanEmail(
     for (const t of json.transactions ?? []) {
       if (!(Number(t.amount) > 0)) continue;
       const email = batch[(Number(t.email) || 1) - 1] ?? batch[0];
-      const r = logTxn(store, chatKey, { ...t, amount: Number(t.amount), source: 'email', emailId: email.id }, opts.timeZone, opts.now);
+      const r = logTxn(store, chatKey, { ...t, amount: Number(t.amount), source: 'email', emailId: email.id }, opts.timeZone, opts.now, perEmail.get(email.id) ?? perEmail.set(email.id, newBatch()).get(email.id));
       if (r.duplicate) result.duplicates++;
       else result.added.push(r.txn);
     }

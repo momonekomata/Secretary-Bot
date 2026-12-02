@@ -10,7 +10,7 @@ import { foodLine, lookupBarcode } from './fooddb';
 import { usdaLine, usdaSearch } from './nutrition';
 import { fetchThaiFcd, saveThaiFcd, thaiFcdRef } from './thaifcd';
 import { cleanLoan, findLoan, loanLine, loanPaymentNote, loanStatus, setLoan } from './loans';
-import { budgetAlerts, cardPaymentCheck, cleanCardInfo, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, report, scanEmail, scanSummary, txnLine } from './money';
+import { budgetAlerts, cardPaymentCheck, cleanCardInfo, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, newBatch, sumNumbers, report, scanEmail, scanSummary, txnLine } from './money';
 import { fetchNews, formatNews } from './news';
 import type { City, Store } from './store';
 import { formatTime, localClock, localDay, parseHHMM, REPEATS, type Repeat } from './time';
@@ -351,13 +351,26 @@ const MONEY: ToolSpec[] = [
   { name: 'money_remove', description: 'Delete a logged transaction by number.', parameters: obj({ id: int('Transaction number.') }) },
   {
     name: 'money_report',
-    description: "Spending, income and budget for a budget month (or a date range), by category; optionally with the transactions. Use for any question about the user's money.",
+    description:
+      "Spending, income and budget for a budget month (or a date range), by category; optionally with the transactions. Use for any question about the user's money. " +
+      'With a payee, card or category filter it gives the exact count and total of the matching transactions (and per day): quote those numbers, never add them up yourself.',
     parameters: obj({
       period: oneOf(['this', 'last', 'range'], '"this" budget month, "last" one, or a "range" of dates.'),
       from: str('Range start YYYY-MM-DD, or "".'),
       to: str('Range end YYYY-MM-DD (inclusive), or "".'),
       category: str('Only this category, or "".'),
-      list_transactions: { type: 'boolean', description: 'Also list the transactions (with their numbers).' },
+      payee: str('Only transactions whose payee or note contains this text (e.g. "grab", "7-eleven"), or "".'),
+      card: str('Only purchases on this credit card (e.g. "Krungsri x1234"), or "".'),
+      list_transactions: { type: 'boolean', description: 'Also list the transactions (with their numbers and dates).' },
+    }),
+  },
+  {
+    name: 'sum_numbers',
+    description:
+      'Add up a list of amounts exactly, e.g. the rows of a card statement or bill in a picture that aren\'t logged. Always use this (or money_report for logged transactions) ' +
+      'instead of adding numbers yourself, and quote its count and total.',
+    parameters: obj({
+      numbers: { type: 'array', items: { type: 'number' }, description: 'Every amount, one per row, in order: repeat an amount each time it appears.' },
     }),
   },
   {
@@ -978,6 +991,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         const source = s('source') === 'slip' ? 'slip' : 'chat';
         const lines: string[] = [];
         const unknown: number[] = [];
+        const batch = newBatch();
         for (const it of items) {
           const amount = Number(it.amount);
           if (!(amount > 0)) {
@@ -991,6 +1005,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
             { date: str('date'), time: str('time'), amount, currency: str('currency'), category: str('category'), payee: str('payee'), account: str('account'), ref: str('ref'), note: str('note'), discount: Number(it.discount) || 0, source, paidWith: str('paid_with'), card: str('card'), loan: str('loan'), interest: Number(it.interest) || 0 },
             tz,
             now,
+            batch,
           );
           lines.push(`${r.duplicate ? 'Already logged' : 'Logged'} ${txnLine(r.txn)}`);
           if (r.duplicate) continue;
@@ -1037,7 +1052,21 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         const period = s('period');
         const range = period === 'range' && /^\d{4}-\d{2}-\d{2}$/.test(s('from')) && /^\d{4}-\d{2}-\d{2}$/.test(s('to'));
         const category = s('category') ? findCategory(s('category')) ?? undefined : undefined;
-        return ok(report(ctx.store, ctx.chatKey, now, tz, { back: period === 'last' ? 1 : 0, ...(range ? { from: s('from'), to: s('to') } : {}), category, list: a.list_transactions === true }));
+        return ok(
+          report(ctx.store, ctx.chatKey, now, tz, {
+            back: period === 'last' ? 1 : 0,
+            ...(range ? { from: s('from'), to: s('to') } : {}),
+            category,
+            payee: s('payee') || undefined,
+            card: s('card') || undefined,
+            list: a.list_transactions === true,
+          }),
+        );
+      }
+      case 'sum_numbers': {
+        const nums = (Array.isArray(a.numbers) ? a.numbers : []).map((n) => Number(String(n).replace(/,/g, '')));
+        if (!nums.length || nums.some((n) => !Number.isFinite(n))) return fail('Give the amounts as a list of numbers.');
+        return ok(sumNumbers(nums));
       }
       case 'loan_set': {
         const name = s('name');
