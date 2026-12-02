@@ -15,7 +15,7 @@ import { cleanLoan, findLoan, loanLine, loanPaymentNote, loanStatus, setLoan } f
 import { accountLine, accountsLine, accountStatuses, cleanAccountName, findAccount, sameAccount, setAccount, touchedAccounts } from './accounts';
 import { cleanSubscription, monthSummary, nextCharge, setSubscription, subscriptionsText } from './insights';
 import { anchorFromStatement, checkStatement, saveCardStatement, type StatementInput } from './statements';
-import { budgetAlerts, cardPaymentCheck, cleanCardInfo, cleanPayeeLimit, payeeSpent, periodOf, setPayeeLimit, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, newBatch, sumNumbers, report, scanEmail, scanSummary, txnLine } from './money';
+import { budgetAlerts, cardPaymentCheck, cardStatus, cleanCardInfo, cleanPayeeLimit, payeeSpent, periodOf, setPayeeLimit, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, newBatch, sumNumbers, report, scanEmail, scanSummary, txnLine } from './money';
 import { fetchNews, formatNews } from './news';
 import type { City, Store, Txn } from './store';
 import { formatTime, localClock, localDay, parseHHMM, REPEATS, type Repeat } from './time';
@@ -470,6 +470,14 @@ const MONEY: ToolSpec[] = [
       'What you (the AI) have cost: your own estimate per day, month and model, and whether Gemini went through Vertex AI or the Gemini API key. ' +
       'bill: true also reads the real Google Cloud bill (Vertex AI) from its BigQuery export, with credits used and left; it lags hours to a day. Quote the figures as given.',
     parameters: obj({ bill: { type: 'boolean', description: 'Also read the real Google Cloud bill (slower).' } }),
+  },
+  {
+    name: 'card_status',
+    description:
+      'Credit cards in one call: per card, its latest statement and the one before (dates, purchases logged, the bank\'s total when a statement was read, payments logged, what is left), ' +
+      'what is building up for the next statement, and the latest payments with their numbers. Use it first for anything about a card\'s bill: what is owed, whether it is paid, ' +
+      'or the user saying they paid it (then log the payment with money_log only if it isn\'t listed). Quote the figures as given.',
+    parameters: obj({ card: str('A card as the user calls it (e.g. "Homepro", "KTC x1234"), or "" for all cards.') }),
   },
   {
     name: 'card_dates_set',
@@ -1313,6 +1321,8 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         setLoan(ctx.store, ctx.chatKey, loan.name, loan);
         return ok(`Saved. ${loanLine(loanStatus(ctx.store.money(ctx.chatKey), loan, localDay(now, tz)), localDay(now, tz))}\nReminders start ${loan.remindDays ?? 3} day(s) before each due date, until a payment for it is logged.`);
       }
+      case 'card_status':
+        return ok(cardStatus(ctx.store, ctx.chatKey, localClock(now, tz).day, s('card').slice(0, 60)));
       case 'card_dates_set': {
         const card = s('card').slice(0, 60);
         if (!card) return fail('Which card?');

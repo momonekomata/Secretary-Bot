@@ -411,6 +411,8 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
     statement day). Purchases made after the statement closed go on the next one, so they no longer show as a mismatch.
   - `/budget`, `/budget cards` and the app show each card's latest statement (amount, due date, paid or not) and what's
     on the next one so far.
+  - **Ask about a card's bill** ("is my KTC bill paid?", "how much do I owe on Homepro?"): Runa looks up the card's last
+    two statements, the payments logged against each and what's left in one step, so the answer comes quickly.
   - A day past the end of the month counts as the last day (the 31st in February is the 28th or 29th).
 
 ### 9.3b Loans
