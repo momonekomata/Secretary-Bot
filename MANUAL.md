@@ -368,6 +368,13 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
 - **Tell her your subscriptions:** "I pay Netflix ฿419 on the 5th", "iCloud ฿1,200 every year on 10 June", or
   `/subscriptions add Netflix 419 5` (a yearly one with its next date: `/subscriptions add iCloud 1200 2027-06-10 yearly`).
   In the app: Money → 🔁 → ＋ Add a subscription.
+  - **Several at once:** paste a list, one per line after `/subscriptions add`, each as name, amount, a charge date
+    (`YYYY-MM-DD` or a day of the month), and `yearly` for yearly ones:
+    ```
+    /subscriptions add
+    Netflix 419 2026-12-05
+    iCloud 1200 2027-06-10 yearly
+    ```
   - Saved ones show with 📌, their charge day and the last charge found in the log. They count in the totals from the
     start, without waiting for two charges.
   - `/subscriptions remove Netflix` forgets one.

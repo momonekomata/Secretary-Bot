@@ -130,7 +130,7 @@ describe('subscriptions the user tells about', () => {
   it('are saved from chat or a command, listed with their charges, and reminded the evening before', async () => {
     const { store, tool, log, command } = setup();
     expect(await command('/subscriptions add StreamFlix 419')).toContain('Tell me about a subscription');
-    expect(await command('/subscriptions add StreamFlix 419 8')).toContain('📌 Saved: StreamFlix ฿419, next charge 2026-11-08.');
+    expect(await command('/subscriptions add StreamFlix 419 8')).toContain('📌 Saved: StreamFlix ฿419, next 2026-11-08.');
     expect((await tool('subscription_set', { name: 'Cloud Storage Co', amount: 1200, cadence: 'yearly', next_date: '2027-06-10', remove: false })).content).toContain('Saved: Cloud Storage Co 1200 THB yearly, next charge 2027-06-10.');
     expect((await tool('subscription_set', { name: 'Music App', amount: 0, cadence: 'monthly', next_date: '2026-11-20', remove: false })).isError).toBe(true);
     await log({ date: '2026-10-08', amount: 419, category: 'subscriptions', payee: 'STREAMFLIX.COM' });
@@ -148,6 +148,19 @@ describe('subscriptions the user tells about', () => {
     expect(subscriptionReminders(store, chat, at('2026-12-07', 21), TZ)).toEqual([]);
     expect(await command('/subscriptions remove streamflix')).toContain('Forgot StreamFlix.');
     expect(store.budget(chat).subscriptions?.map((x) => x.name)).toEqual(['Cloud Storage Co']);
+  });
+
+  it('can be added as a pasted list, one per line', async () => {
+    const { store, command } = setup();
+    const r = await command('/subscriptions add\n• Video Service (via App Store) 419 2026-12-05\nCloud Storage Co 1200 2027-06-10 yearly\nBroken line\n- Music App 99 20');
+    expect(r).toContain('📌 Saved 3 subscriptions.');
+    expect(r).toContain('• Video Service (via App Store) ฿419, next 2026-12-05');
+    expect(r).toContain("Couldn't read 1 line(s): Broken line.");
+    expect(store.budget(chat).subscriptions).toEqual([
+      { name: 'Video Service (via App Store)', amount: 419, cadence: 'monthly', day: 5 },
+      { name: 'Cloud Storage Co', amount: 1200, cadence: 'yearly', day: 10, month: 6 },
+      { name: 'Music App', amount: 99, cadence: 'monthly', day: 20 },
+    ]);
   });
 
   it('remind about ones found in the log, and tell when a new one is spotted', async () => {

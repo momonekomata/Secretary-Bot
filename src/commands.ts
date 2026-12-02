@@ -371,7 +371,8 @@ export const ROLEPLAYS: { key: string; label: string; scenario: string }[] = [
 const parseCommand = (text: string) => {
   const trimmed = text.trim();
   const [head, ...rest] = trimmed.split(/\s+/);
-  return { cmd: head.toLowerCase().replace(/@.*$/, ''), arg: rest.join(' ').trim() };
+  // raw keeps the line breaks, for commands that take a list (one item per line).
+  return { cmd: head.toLowerCase().replace(/@.*$/, ''), arg: rest.join(' ').trim(), raw: trimmed.slice(head.length).trim() };
 };
 
 /** /fast: the fasting timer, plan, reminders and streak. */
@@ -441,7 +442,7 @@ function fastCommand(arg: string, ctx: CommandContext, now: Date): CommandReply 
 /** Handles a slash command. Returns null when `text` is not a known command. */
 export async function runCommand(text: string, ctx: CommandContext): Promise<CommandReply | null> {
   if (!text.trim().startsWith('/')) return null;
-  const { cmd, arg } = parseCommand(text);
+  const { cmd, arg, raw } = parseCommand(text);
   const { agent, store, cfg, briefings, chatKey } = ctx;
   const now = (ctx.now ?? (() => new Date()))();
   const google = agent.google;
@@ -548,18 +549,38 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
         const [sub = '', ...rest] = arg.split(/\s+/).filter(Boolean);
         const word = sub.toLowerCase();
         const help = t(
-          '🔁 Tell me about a subscription: /subscriptions add Netflix 419 5 (฿419 on the 5th of each month), or /subscriptions add iCloud 1200 2027-06-10 yearly (a yearly one: its next charge date). /subscriptions remove Netflix forgets one. Or just tell me in chat.',
-          '🔁 บอกค่าสมาชิกได้: /subscriptions add Netflix 419 5 (฿419 ทุกวันที่ 5) หรือ /subscriptions add iCloud 1200 2027-06-10 yearly (รายปี: ใส่วันที่จะเรียกเก็บครั้งถัดไป) /subscriptions remove Netflix เพื่อลบ หรือบอกในแชทก็ได้',
+          '🔁 Tell me about a subscription: /subscriptions add Netflix 419 5 (฿419 on the 5th of each month), or /subscriptions add iCloud 1200 2027-06-10 yearly (a yearly one: its next charge date). Several at once: one per line after /subscriptions add. /subscriptions remove Netflix forgets one. Or just tell me in chat.',
+          '🔁 บอกค่าสมาชิกได้: /subscriptions add Netflix 419 5 (฿419 ทุกวันที่ 5) หรือ /subscriptions add iCloud 1200 2027-06-10 yearly (รายปี: ใส่วันที่จะเรียกเก็บครั้งถัดไป) หลายรายการ: บรรทัดละรายการหลัง /subscriptions add · /subscriptions remove Netflix เพื่อลบ หรือบอกในแชทก็ได้',
         );
         if (word === 'add') {
-          const parts = [...rest];
-          const yearly = /^(yearly|annual|รายปี)$/i.test(parts[parts.length - 1] ?? '') ? (parts.pop(), true) : /^(monthly|รายเดือน)$/i.test(parts[parts.length - 1] ?? '') ? (parts.pop(), false) : false;
-          const when = parts.pop();
-          const amount = parts.pop();
-          const saved = cleanSubscription(parts.join(' '), amount, yearly ? 'yearly' : 'monthly', when);
-          if (!saved) return { text: help };
-          setSubscription(store, chatKey, saved.name, saved);
-          return { text: t(`📌 Saved: ${saved.name} ${baht(saved.amount)}, next charge ${nextCharge(saved, localDay(now, cfg.timezone))}. I'll remind you the evening before each one.`, `📌 บันทึกแล้ว: ${saved.name} ${baht(saved.amount)} เรียกเก็บครั้งต่อไป ${nextCharge(saved, localDay(now, cfg.timezone))} จะเตือนตอนเย็นก่อนวันเรียกเก็บทุกครั้ง`) };
+          // One per line, so a whole list can be pasted at once: <name> <amount> <day of month | YYYY-MM-DD> [yearly]
+          const lines = raw.replace(/^add\b/i, '').split('\n').map((l) => l.replace(/^[\s•*-]+/, '').trim()).filter(Boolean);
+          const today = localDay(now, cfg.timezone);
+          const saved: string[] = [];
+          const bad: string[] = [];
+          for (const line of lines) {
+            const parts = line.split(/\s+/);
+            const yearly = /^(yearly|annual|รายปี)$/i.test(parts[parts.length - 1] ?? '') ? (parts.pop(), true) : /^(monthly|รายเดือน)$/i.test(parts[parts.length - 1] ?? '') ? (parts.pop(), false) : false;
+            const when = parts.pop();
+            const amount = parts.pop();
+            const sub = cleanSubscription(parts.join(' '), amount, yearly ? 'yearly' : 'monthly', when);
+            if (!sub) {
+              bad.push(line);
+              continue;
+            }
+            setSubscription(store, chatKey, sub.name, sub);
+            saved.push(`${sub.name} ${baht(sub.amount)}, ${t('next', 'ครั้งต่อไป')} ${nextCharge(sub, today)}`);
+          }
+          if (!saved.length) return { text: help };
+          return {
+            text: [
+              saved.length === 1
+                ? t(`📌 Saved: ${saved[0]}. I'll remind you the evening before each charge.`, `📌 บันทึกแล้ว: ${saved[0]} จะเตือนตอนเย็นก่อนวันเรียกเก็บทุกครั้ง`)
+                : t(`📌 Saved ${saved.length} subscriptions. I'll remind you the evening before each charge:`, `📌 บันทึกค่าสมาชิก ${saved.length} รายการแล้ว จะเตือนตอนเย็นก่อนวันเรียกเก็บทุกครั้ง:`),
+              ...(saved.length > 1 ? saved.map((x) => `• ${x}`) : []),
+              ...(bad.length ? [t(`Couldn't read ${bad.length} line(s): ${bad.join(' / ')}. Write each as: name amount date [yearly].`, `อ่านไม่ได้ ${bad.length} บรรทัด: ${bad.join(' / ')} เขียนแต่ละบรรทัดเป็น: ชื่อ จำนวนเงิน วันที่ [yearly]`)] : []),
+            ].join('\n'),
+          };
         }
         if (word === 'remove' || word === 'delete' || word === 'off') {
           const gone = rest.length ? setSubscription(store, chatKey, rest.join(' '), null) : undefined;
