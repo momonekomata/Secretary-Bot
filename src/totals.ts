@@ -8,6 +8,11 @@ import { baht } from './money';
 const AMOUNT = /฿\s?(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s?(?:บาท|THB|baht)/gi;
 const BULLET = /^\s*(?:[•\-*–]|\d{1,3}[.)])\s+/;
 const TOTAL = /รวม|ทั้งหมด|ทั้งสิ้น|\btotal\b|\bsum\b|altogether|in all|合計/i;
+/**
+ * A total that isn't the plain sum of the list: an average, or an amount per month or per year (a list of monthly and
+ * yearly subscriptions comes to "about ฿18,000 a month, ฿218,000 a year", which no sum of its lines gives).
+ */
+const RATE = /เฉลี่ย|เดือนละ|ปีละ|ต่อเดือน|ต่อปี|ราย(?:เดือน|ปี)|\baverage|\bavg\b|\bper\s+(?:month|year|annum)|\ba\s+(?:month|year)\b|\/\s?(?:mo|month|yr|year)\b|monthly|yearly|annual/i;
 
 const amounts = (line: string) => [...line.matchAll(AMOUNT)].map((m) => ({ value: Number((m[1] ?? m[2]).replace(/,/g, '')), end: (m.index ?? 0) + m[0].length }));
 
@@ -42,6 +47,10 @@ export function checkTotals(text: string): TotalCheck[] {
     }
     if (!TOTAL.test(line)) continue;
     const found = amounts(line);
+    if (found.length && RATE.test(line)) {
+      block = [];
+      continue;
+    }
     if (!found.length || block.length < 3) {
       if (found.length) block = [];
       continue;

@@ -34,6 +34,24 @@ describe('totals in replies', () => {
     expect(checkTotals(days)).toEqual([]);
   });
 
+  it('leaves averages and per-month or per-year totals alone (they are not the sum of the lines)', () => {
+    const subs = [
+      'Monthly:',
+      '• StreamFlix: ฿100 • every 5th',
+      '• MusicBox: ฿200 • every 10th',
+      'Yearly:',
+      '• CloudBackup: ฿1,200 • every 1 Mar',
+      '• GymPass: ฿2,400 • every 1 Jun',
+      'In total that averages about ฿600 a month (฿7,200 a year).',
+    ].join('\n');
+    expect(checkTotals(subs)).toEqual([]);
+    const thai = '• บริการ ก: ฿100\n• บริการ ข: ฿200\n• บริการ ค: ฿1,200\nเฉลี่ยรวมประมาณเดือนละ 400 บาท (หรือตกปีละประมาณ 4,800 บาทค่ะ)';
+    expect(correctTotals(thai)).not.toContain('🧮');
+    expect(checkTotals('• ฿100\n• ฿200\n• ฿300\nTotal per month: ฿900')).toEqual([]);
+    // A plain total is still checked.
+    expect(checkTotals('• ฿100\n• ฿200\n• ฿300\nTotal: ฿900')).toEqual([{ count: 3, listed: 600, claimed: 900 }]);
+  });
+
   it('corrects the reply the user gets and the one kept in the history', async () => {
     const store = new Store(null);
     const agent = new Agent(testConfig(), store, { gemini: echoProvider(wrongList).provider }, null, () => NOW);
