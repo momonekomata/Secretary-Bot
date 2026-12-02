@@ -12,25 +12,34 @@ export function anthropicCreate(client: Anthropic = new Anthropic({ timeout: 150
   return (params) => client.beta.messages.create(params);
 }
 
+/**
+ * Not `strict`: the API takes at most 20 strict tools per request and Runa has far more ("Too many strict tools (73)").
+ * Each tool checks its own arguments, and a bad call comes back to the model as an error it can correct.
+ */
 function toClaudeTool(t: ToolSpec): Anthropic.Beta.BetaTool {
-  // Strict mode needs every property listed in `required`.
-  const strict = Object.keys(t.parameters.properties).length === t.parameters.required.length;
-  return { name: t.name, description: t.description, input_schema: t.parameters, ...(strict ? { strict: true } : {}) };
+  return { name: t.name, description: t.description, input_schema: t.parameters };
+}
+
+/** Haiku has no server-side refusal fallback and no web tools with dynamic filtering; the other current models have both. */
+const isHaiku = (model: string) => /^claude-haiku/.test(model);
+
+function webTools(model: string): Anthropic.Beta.BetaToolUnion[] {
+  return isHaiku(model)
+    ? [
+        { type: 'web_search_20250305', name: 'web_search', max_uses: 5 },
+        { type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 5 },
+      ]
+    : [
+        { type: 'web_search_20260209', name: 'web_search', max_uses: 5 },
+        { type: 'web_fetch_20260209', name: 'web_fetch', max_uses: 5 },
+      ];
 }
 
 export class ClaudeProvider implements Provider {
   constructor(private readonly create: CreateMessage) {}
 
   async run(req: TurnRequest): Promise<TurnResult> {
-    const tools: Anthropic.Beta.BetaToolUnion[] = [
-      ...req.tools.map(toClaudeTool),
-      ...(req.webTools
-        ? ([
-            { type: 'web_search_20260209', name: 'web_search', max_uses: 5 },
-            { type: 'web_fetch_20260209', name: 'web_fetch', max_uses: 5 },
-          ] as const)
-        : []),
-    ];
+    const tools: Anthropic.Beta.BetaToolUnion[] = [...req.tools.map(toClaudeTool), ...(req.webTools ? webTools(req.model) : [])];
     const userContent: Anthropic.Beta.BetaContentBlockParam[] = [
       ...(req.documents ?? []).map((d) => ({
         type: 'document' as const,
@@ -70,9 +79,8 @@ export class ClaudeProvider implements Provider {
         thinking: { type: 'adaptive' },
         output_config: { effort: req.effort },
         cache_control: { type: 'ephemeral' },
-        // On a safety-classifier decline, let the API re-run the request on its recommended model.
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
+        // On a safety-classifier decline, let the API re-run the request on its recommended model (not on Haiku, which has none).
+        ...(isHaiku(req.model) ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const }),
       });
       const u = res.usage;
       req.onUsage({

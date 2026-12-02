@@ -43,6 +43,26 @@ describe('Claude provider', () => {
     expect(store.usage().reduce((s, u) => s + u.cost, 0)).toBeCloseTo(0.012, 6);
   });
 
+  it('sends no strict tools (the API takes at most 20) and suits Haiku: no fallbacks, basic web tools', async () => {
+    const run = async (model: string) => {
+      const store = new Store(null);
+      store.updateSettings({ model });
+      const { create, calls } = fakeClaude([claudeMsg('end_turn', [{ type: 'text', text: 'hi' }])]);
+      await new Agent({ ...testConfig(), webTools: true }, store, { claude: new ClaudeProvider(create) }, null, () => NOW).reply({ chatKey: 'telegram:1', text: 'hello' });
+      return calls[0];
+    };
+    const opus = await run('claude-opus-5-5');
+    const tools = (opus.tools ?? []) as { name: string; type?: string; strict?: boolean }[];
+    expect(tools.length).toBeGreaterThan(20);
+    expect(tools.filter((t) => t.strict)).toHaveLength(0);
+    expect(tools.filter((t) => t.type).map((t) => t.type)).toEqual(['web_search_20260209', 'web_fetch_20260209']);
+    const haiku = await run('claude-haiku-5-5');
+    expect(haiku.fallbacks).toBeUndefined();
+    expect(haiku.betas).toBeUndefined();
+    expect(((haiku.tools ?? []) as { type?: string }[]).filter((t) => t.type).map((t) => t.type)).toEqual(['web_search_20250305', 'web_fetch_20250910']);
+    expect((await run('claude-sonnet-5-5')).fallbacks).toBe('default');
+  });
+
   it('answers a refusal politely and continues a paused turn', async () => {
     const store = new Store(null);
     store.updateSettings({ model: 'claude-sonnet-5-5' });
