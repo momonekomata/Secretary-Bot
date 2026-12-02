@@ -110,17 +110,28 @@ function payeesCard(d) {
       <button class="btn ghost" type="submit">＋</button></form></section>`;
 }
 
-/** Charges that repeat, found from the log. Current month only. */
+/** Subscriptions: the ones the user saved (📌, with their charge day) and the ones found in the log. Current month only. */
 function subscriptionsCard(d) {
-  if (d.back !== 0 || !d.subscriptions.length) return '';
+  if (d.back !== 0) return '';
   const active = d.subscriptions.filter((x) => !x.stopped);
   const stopped = d.subscriptions.filter((x) => x.stopped);
   const perMonth = Math.round(active.reduce((n, x) => n + x.perMonth, 0));
-  const row = (x) =>
-    `<li><span class="grow">${esc(x.payee)}<br><span class="muted small">${esc(T(x.cadence === 'monthly' ? 'subMonthly' : 'subYearly', { n: x.count, d: short(x.last), next: short(x.next) }))}</span></span><span class="time">${baht(x.amount)}</span></li>`;
+  const row = (x) => {
+    const how = x.saved
+      ? T(x.cadence === 'monthly' ? 'subSavedMonthly' : 'subSavedYearly', { day: x.saved.day, next: short(x.next), last: x.last ? short(x.last) : '—' })
+      : T(x.cadence === 'monthly' ? 'subMonthly' : 'subYearly', { n: x.count, d: short(x.last), next: short(x.next) });
+    return `<li><span class="grow">${x.saved ? '📌 ' : ''}${esc(x.payee)}<br><span class="muted small">${esc(how)}</span></span><span class="time">${baht(x.amount)}</span>${x.saved ? `<button class="icon-del" type="button" data-delsub="${esc(x.payee)}" aria-label="${esc(T('delete'))}">🗑</button>` : ''}</li>`;
+  };
   return `<section class="card"><h2>🔁 ${esc(T('subscriptions'))}${active.length ? ` · ${esc(T('perMonthShort', { n: baht(perMonth) }))}` : ''}</h2>
-    ${active.length ? `<ul class="list">${active.map(row).join('')}</ul>` : ''}
-    ${stopped.length ? `<p class="small muted" style="margin:8px 0 0">${esc(T('subStopped'))}: ${esc(stopped.map((x) => `${x.payee} (${short(x.last)})`).join(', '))}</p>` : ''}</section>`;
+    ${active.length ? `<ul class="list">${active.map(row).join('')}</ul>` : `<p class="small muted" style="margin:0">${esc(T('subsHint'))}</p>`}
+    ${stopped.length ? `<p class="small muted" style="margin:8px 0 0">${esc(T('subStopped'))}: ${esc(stopped.map((x) => `${x.payee} (${short(x.last)})`).join(', '))}</p>` : ''}
+    <button class="chip" type="button" id="add-sub" style="margin-top:8px">＋ ${esc(T('addSub'))}</button>
+    <form id="sub-form" hidden style="margin-top:8px"><div class="row" style="gap:6px;flex-wrap:wrap">
+      <label class="field" style="margin:0">${esc(T('subName'))}<input name="name" required maxlength="60"></label>
+      <label class="field" style="margin:0;max-width:110px">${esc(T('subAmount'))}<input name="amount" type="number" min="1" step="0.01" required inputmode="decimal"></label>
+      <label class="field" style="margin:0">${esc(T('subDate'))}<input name="date" type="date" required></label>
+      <label class="field" style="margin:0">${esc(T('subHowOften'))}<select name="cadence"><option value="monthly">${esc(T('subEveryMonth'))}</option><option value="yearly">${esc(T('subEveryYear'))}</option></select></label>
+    </div><button class="btn" type="submit" style="margin-top:6px">${esc(T('save'))}</button></form></section>`;
 }
 
 /** How a finished month went: last month's from the current month, or the one shown. */
@@ -323,6 +334,28 @@ export async function render(el, ctx, back = 0, filter = '') {
       toast(err.message);
     }
   });
+  el.querySelector('#add-sub')?.addEventListener('click', () => {
+    const f = el.querySelector('#sub-form');
+    f.hidden = !f.hidden;
+  });
+  el.querySelector('#sub-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      await api('/subscriptions', { method: 'PUT', body: { name: f.name.value.trim(), amount: Number(f.amount.value), date: f.date.value, cadence: f.cadence.value } });
+      toast(T('saved'));
+      await render(el, ctx, back, filter);
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+  el.querySelectorAll('[data-delsub]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      await api('/subscriptions', { method: 'PUT', body: { name: b.dataset.delsub, remove: true } });
+      toast(T('saved'));
+      await render(el, ctx, back, filter);
+    }),
+  );
   el.querySelector('#month-summary')?.addEventListener('click', async (e) => {
     const out = el.querySelector('#month-out');
     e.target.disabled = true;

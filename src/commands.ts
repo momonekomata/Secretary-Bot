@@ -29,7 +29,7 @@ import { foodLine } from './fooddb';
 import { cleanLoan, findLoan, loanLine, loanStatus, setLoan } from './loans';
 import { NO_VERTEX, cleanTable } from './cloudbill';
 import { baht, billLine, budgetAlerts, cardBalances, cleanCardInfo, cleanPayeeLimit, payeeLines, payeeSpent, periodOf, setCardInfo, setPayeeLimit, CATEGORY_KEYS, findCategory, findMethod, report, scanEmail, scanSummary, txnLine } from './money';
-import { monthSummary, subscriptionsText } from './insights';
+import { cleanSubscription, monthSummary, nextCharge, setSubscription, subscriptionsText } from './insights';
 import { formatReport, healthImport, importFromDrive } from './samsungexport';
 import type { LimitScope, Store } from './store';
 import { geocode } from './weather';
@@ -544,8 +544,30 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
         }
         return { text: exp.summary, file: { name: exp.name, data: exp.data } };
       }
-      case '/subscriptions':
-        return { text: subscriptionsText(store.money(chatKey), now, cfg.timezone) };
+      case '/subscriptions': {
+        const [sub = '', ...rest] = arg.split(/\s+/).filter(Boolean);
+        const word = sub.toLowerCase();
+        const help = t(
+          '🔁 Tell me about a subscription: /subscriptions add Netflix 419 5 (฿419 on the 5th of each month), or /subscriptions add iCloud 1200 2027-06-10 yearly (a yearly one: its next charge date). /subscriptions remove Netflix forgets one. Or just tell me in chat.',
+          '🔁 บอกค่าสมาชิกได้: /subscriptions add Netflix 419 5 (฿419 ทุกวันที่ 5) หรือ /subscriptions add iCloud 1200 2027-06-10 yearly (รายปี: ใส่วันที่จะเรียกเก็บครั้งถัดไป) /subscriptions remove Netflix เพื่อลบ หรือบอกในแชทก็ได้',
+        );
+        if (word === 'add') {
+          const parts = [...rest];
+          const yearly = /^(yearly|annual|รายปี)$/i.test(parts[parts.length - 1] ?? '') ? (parts.pop(), true) : /^(monthly|รายเดือน)$/i.test(parts[parts.length - 1] ?? '') ? (parts.pop(), false) : false;
+          const when = parts.pop();
+          const amount = parts.pop();
+          const saved = cleanSubscription(parts.join(' '), amount, yearly ? 'yearly' : 'monthly', when);
+          if (!saved) return { text: help };
+          setSubscription(store, chatKey, saved.name, saved);
+          return { text: t(`📌 Saved: ${saved.name} ${baht(saved.amount)}, next charge ${nextCharge(saved, localDay(now, cfg.timezone))}. I'll remind you the evening before each one.`, `📌 บันทึกแล้ว: ${saved.name} ${baht(saved.amount)} เรียกเก็บครั้งต่อไป ${nextCharge(saved, localDay(now, cfg.timezone))} จะเตือนตอนเย็นก่อนวันเรียกเก็บทุกครั้ง`) };
+        }
+        if (word === 'remove' || word === 'delete' || word === 'off') {
+          const gone = rest.length ? setSubscription(store, chatKey, rest.join(' '), null) : undefined;
+          return { text: gone ? t(`🔁 Forgot ${gone.name}.`, `🔁 ลบ ${gone.name} แล้ว`) : t(`🔁 No saved subscription called "${rest.join(' ')}".`, `🔁 ไม่มีค่าสมาชิกชื่อ "${rest.join(' ')}" ที่บันทึกไว้`) };
+        }
+        if (word === 'help') return { text: help };
+        return { text: subscriptionsText(store, chatKey, now, cfg.timezone) };
+      }
       case '/budget':
       case '/money': {
         const tz = cfg.timezone;
@@ -745,7 +767,7 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
           const back = Math.max(1, Math.min(24, Number(rest[0]) || 1));
           return view(monthSummary(store, chatKey, now, tz, back) ?? t('Nothing logged that month.', 'เดือนนั้นไม่มีรายการที่บันทึกไว้'));
         }
-        if (word === 'subs' || word === 'subscriptions') return { text: subscriptionsText(store.money(chatKey), now, tz) };
+        if (word === 'subs' || word === 'subscriptions') return { text: subscriptionsText(store, chatKey, now, tz) };
         if (word === 'accounts') {
           const all = accountStatuses(store, chatKey);
           if (!all.length) return view(t('🏦 No accounts tracked yet. Tell me what\'s in one ("ttb has 52,300") or: /budget account ttb x1234 52300', '🏦 ยังไม่ได้ติดตามบัญชีไหน บอกยอดเงินมาได้เลย ("ttb มี 52,300") หรือ: /budget account ttb x1234 52300'));

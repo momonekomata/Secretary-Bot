@@ -119,7 +119,7 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | `/budget loan Car loan 12500 due 15 owed 380000 until 2029-06` | Save a loan for instalment reminders (`owed`, `until` and `remind 5` are optional); `/budget loans` lists them, `/budget loan Car loan off` forgets one |
 | `/budget payee GameCo, GAMEPAY 3000` | A monthly limit at some shops (any of the names); `/budget payees` lists them, `/budget payee GameCo off` removes one |
 | `/budget month [2]` | How last month went (or the month before), against the month before it |
-| `/subscriptions` | Charges that repeat every month or year, with the next expected charge and the total per month |
+| `/subscriptions` | Your subscriptions and charges that repeat, with the next charge and the total per month; `/subscriptions add Netflix 419 5` saves one (reminded the evening before), `/subscriptions remove Netflix` forgets it |
 | `/budget account ttb x1234 52300` | Track what's in an account (bank, e-wallet or cash); `/budget accounts` lists them, `/budget account ttb x1234 off` stops tracking one |
 | `/budget card KTC x1234 statement 5 due 25` | A card's statement and due days, for bill reminders (`remind 5` to start 5 days before; `/budget card KTC off` forgets them) |
 | `/budget remove 12` | Delete a transaction |
@@ -365,6 +365,17 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
   - shops you visit often aren't counted.
 
   In the app: Money → 🔁 Repeating charges.
+- **Tell her your subscriptions:** "I pay Netflix ฿419 on the 5th", "iCloud ฿1,200 every year on 10 June", or
+  `/subscriptions add Netflix 419 5` (a yearly one with its next date: `/subscriptions add iCloud 1200 2027-06-10 yearly`).
+  In the app: Money → 🔁 → ＋ Add a subscription.
+  - Saved ones show with 📌, their charge day and the last charge found in the log. They count in the totals from the
+    start, without waiting for two charges.
+  - `/subscriptions remove Netflix` forgets one.
+- **Reminders:** the evening before a charge, the money check says what's charged tomorrow. This covers the ones you
+  saved, and the ones found in the log on their expected day (marked "likely"). There's no reminder if that charge is
+  already logged.
+- **New ones:** when the log shows a new repeating charge, the evening check tells you once. The ones already there when
+  this started aren't announced.
 - The morning briefing includes yesterday's spending and the month so far.
 - **Totals for one shop or card:** ask "how much did I spend at Grab this month?" or "what's on my KTC card?". Runa filters the log by shop or card and quotes the exact count, total and per-day amounts worked out by the bot (it never adds the numbers up itself), with every matching transaction listed so you can check them. Amounts read from a picture that aren't logged are added up the same way. Any reply that lists amounts and states a total is also checked by the bot: if the total is wrong, a 🧮 correction with the right sum is added under it. She only answers about spending from what's logged; if it isn't logged she says so and asks for the slip or statement.
 

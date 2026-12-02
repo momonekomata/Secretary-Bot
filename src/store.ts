@@ -134,6 +134,10 @@ export interface Budget {
   accounts?: { name: string; balance: number; balanceAt: string }[];
   /** Monthly limits on what's paid to some shops or services (e.g. game top-ups): any of `words` in the payee or note. */
   payees?: { name: string; words: string[]; limit: number }[];
+  /** Subscriptions the user told about: what's charged, how often, and on which day (and month, for yearly ones). */
+  subscriptions?: { name: string; amount: number; cadence: 'monthly' | 'yearly'; day: number; month?: number }[];
+  /** Repeating charges found in the log that the user was already told about (payee:cadence). */
+  subscriptionsSeen?: string[];
 }
 
 /** A food in the user's own database (by barcode, from a nutrition label, or corrected by the user). */

@@ -14,7 +14,7 @@ import { t } from './i18n';
 import { bodyNumbers } from './health';
 import { fastingNote, summarize } from './fasting';
 import { loanDueReminders } from './loans';
-import { monthEndSummary } from './insights';
+import { monthEndSummary, newSubscriptionNotes, subscriptionReminders } from './insights';
 import { briefingLine, budgetAlerts, cardDueReminders, scanEmail, scanSummary } from './money';
 import { formatDay as formatWatchDay } from './healthsync';
 import { resolveCity, wanikaniText } from './tools';
@@ -122,6 +122,9 @@ export class Briefings {
     // Credit card bills coming due (until a payment for the card is logged).
     parts.push(...cardDueReminders(this.store, chatKey, now, this.cfg.timezone));
     parts.push(...loanDueReminders(this.store, chatKey, now, this.cfg.timezone));
+    // Subscriptions charged tomorrow, and repeating charges newly found in the log.
+    parts.push(...subscriptionReminders(this.store, chatKey, now, this.cfg.timezone));
+    parts.push(...newSubscriptionNotes(this.store, chatKey, now, this.cfg.timezone));
     return parts.length ? parts.join('\n\n') : null;
   }
 

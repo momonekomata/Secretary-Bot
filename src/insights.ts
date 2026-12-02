@@ -20,7 +20,11 @@ export interface Subscription {
   perMonth: number;
   /** No charge for well over one cycle: probably cancelled. */
   stopped: boolean;
+  /** Told by the user (with its charge day), rather than found in the log. */
+  saved?: { day: number; month?: number };
 }
+
+export type SavedSubscription = NonNullable<import('./store').Budget['subscriptions']>[number];
 
 const dayMs = (d: string) => Date.parse(`${d}T00:00:00Z`);
 const gapDays = (a: string, b: string) => Math.round((dayMs(b) - dayMs(a)) / 86_400_000);
@@ -98,27 +102,151 @@ export function findSubscriptions(txns: Txn[], today: string): Subscription[] {
   return out.sort((a, b) => Number(a.stopped) - Number(b.stopped) || b.perMonth - a.perMonth);
 }
 
-export function subscriptionsText(txns: Txn[], now: Date, timeZone: string): string {
+const textHas = (text: string, name: string) => !!norm(name) && norm(text).includes(norm(name));
+const sameSub = (s: SavedSubscription, payee: string, amount: number) =>
+  (textHas(payee, s.name) || samePayee(payee, s.name)) && Math.abs(amount - s.amount) <= s.amount * 0.15;
+
+/** Day `d` of a month, clamped to its length (the 31st in a short month is its last day). */
+function onDay(y: number, m0: number, d: number): string {
+  const first = new Date(Date.UTC(y, m0, 1));
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(d, last))).toISOString().slice(0, 10);
+}
+
+/** The next charge day of a saved subscription, today or later. */
+export function nextCharge(s: SavedSubscription, today: string): string {
+  const [y, m] = today.split('-').map(Number);
+  if (s.cadence === 'yearly') {
+    const here = onDay(y, (s.month ?? 1) - 1, s.day);
+    return here >= today ? here : onDay(y + 1, (s.month ?? 1) - 1, s.day);
+  }
+  const here = onDay(y, m - 1, s.day);
+  return here >= today ? here : onDay(y, m, s.day);
+}
+
+/** A saved subscription from what the user said: a name, an amount, and a charge date (or a day of the month). */
+export function cleanSubscription(name: unknown, amount: unknown, cadence: unknown, when: unknown): SavedSubscription | null {
+  const n = String(name ?? '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  const a = Math.round(Number(String(amount ?? '').replace(/[,฿]/g, '')) * 100) / 100;
+  const c = cadence === 'yearly' ? 'yearly' : 'monthly';
+  const w = String(when ?? '').trim();
+  const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(w);
+  const day = date ? Number(date[3]) : /^\d{1,2}$/.test(w) ? Number(w) : NaN;
+  const month = date ? Number(date[2]) : undefined;
+  if (n.replace(/[\s.,'’-]+/g, '').length < 2 || !(a > 0) || !(day >= 1 && day <= 31) || (c === 'yearly' && !(month && month >= 1 && month <= 12))) return null;
+  return { name: n, amount: a, cadence: c, day, ...(c === 'yearly' ? { month } : {}) };
+}
+
+/** Saves one (replacing the one with the same name), or with null removes the one called `name`. Returns the one replaced or removed. */
+export function setSubscription(store: Store, chatKey: string, name: string, sub: SavedSubscription | null): SavedSubscription | undefined {
+  const all = store.budget(chatKey).subscriptions ?? [];
+  const key = norm(sub?.name ?? name);
+  const old = all.find((s) => norm(s.name) === key) ?? (sub ? undefined : all.find((s) => textHas(s.name, name) || textHas(name, s.name)));
+  const rest = all.filter((s) => s !== old);
+  store.updateBudget(chatKey, { subscriptions: sub ? [...rest, sub] : rest.length ? rest : undefined });
+  return old;
+}
+
+/** The subscriptions the user told about (with their charges found in the log), then the ones found only in the log. */
+export function allSubscriptions(store: Store, chatKey: string, today: string): Subscription[] {
+  const saved = store.budget(chatKey).subscriptions ?? [];
+  const txns = store.money(chatKey).filter((x) => !x.currency && flowOf(x.category) === 'out');
+  const told: Subscription[] = saved.map((s) => {
+    const hits = txns.filter((x) => sameSub(s, x.payee, x.amount) || (!!x.note && textHas(x.note, s.name) && Math.abs(x.amount - s.amount) <= s.amount * 0.15)).sort((a, b) => a.day.localeCompare(b.day));
+    return {
+      payee: s.name,
+      amount: s.amount,
+      cadence: s.cadence,
+      count: hits.length,
+      last: hits[hits.length - 1]?.day ?? '',
+      next: nextCharge(s, today),
+      perMonth: Math.round((s.cadence === 'monthly' ? s.amount : s.amount / 12) * 100) / 100,
+      stopped: false,
+      saved: { day: s.day, ...(s.month ? { month: s.month } : {}) },
+    };
+  });
+  const found = findSubscriptions(store.money(chatKey), today).filter((f) => !saved.some((s) => sameSub(s, f.payee, f.amount)));
+  return [...told.sort((a, b) => b.perMonth - a.perMonth), ...found];
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTHS_TH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+
+export function subscriptionsText(store: Store, chatKey: string, now: Date, timeZone: string): string {
   const today = localClock(now, timeZone).day;
-  const all = findSubscriptions(txns, today);
+  const all = allSubscriptions(store, chatKey, today);
   const active = all.filter((s) => !s.stopped);
   const stopped = all.filter((s) => s.stopped);
   if (!all.length)
     return t(
-      '🔁 No repeating charges found yet. I spot them once at least two of the same charge, a month (or a year) apart, are logged.',
-      '🔁 ยังไม่พบรายการที่เรียกเก็บซ้ำ จะเห็นได้เมื่อมีรายการเดียวกันบันทึกไว้อย่างน้อยสองครั้ง ห่างกันหนึ่งเดือน (หรือหนึ่งปี)',
+      '🔁 No repeating charges yet. Tell me about a subscription ("Netflix ฿419 on the 5th"), or I spot them once at least two of the same charge, a month (or a year) apart, are logged.',
+      '🔁 ยังไม่มีรายการที่เรียกเก็บซ้ำ บอกได้เลยว่ามีค่าสมาชิกอะไรบ้าง ("Netflix ฿419 ทุกวันที่ 5") หรือฉันจะเห็นเองเมื่อมีรายการเดียวกันบันทึกไว้อย่างน้อยสองครั้ง ห่างกันหนึ่งเดือน (หรือหนึ่งปี)',
     );
-  const line = (s: Subscription) =>
-    s.cadence === 'monthly'
+  const line = (s: Subscription) => {
+    if (s.saved) {
+      const when =
+        s.cadence === 'monthly'
+          ? t(`monthly on day ${s.saved.day}`, `รายเดือน ทุกวันที่ ${s.saved.day}`)
+          : t(`yearly on ${s.saved.day} ${MONTHS[(s.saved.month ?? 1) - 1]}`, `รายปี ทุก ${s.saved.day} ${MONTHS_TH[(s.saved.month ?? 1) - 1]}`);
+      const seen = s.last ? t(`last charge logged ${shortDay(s.last)}`, `เรียกเก็บล่าสุดที่บันทึกไว้ ${shortDay(s.last)}`) : t('no charge logged yet', 'ยังไม่มีรายการที่บันทึกไว้');
+      return t(`• 📌 ${s.payee} ${baht(s.amount)} ${when}, next ${shortDay(s.next)} (${seen})`, `• 📌 ${s.payee} ${baht(s.amount)} ${when} ครั้งต่อไป ${shortDay(s.next)} (${seen})`);
+    }
+    return s.cadence === 'monthly'
       ? t(`• ${s.payee} ${baht(s.amount)} monthly (${s.count}×), last ${shortDay(s.last)}, next about ${shortDay(s.next)}`, `• ${s.payee} ${baht(s.amount)} รายเดือน (${s.count} ครั้ง) ล่าสุด ${shortDay(s.last)} ครั้งต่อไปประมาณ ${shortDay(s.next)}`)
       : t(`• ${s.payee} ${baht(s.amount)} yearly (${s.count}×), last ${shortDay(s.last)}, next about ${shortDay(s.next)}`, `• ${s.payee} ${baht(s.amount)} รายปี (${s.count} ครั้ง) ล่าสุด ${shortDay(s.last)} ครั้งต่อไปประมาณ ${shortDay(s.next)}`);
+  };
   const perMonth = Math.round(active.reduce((n, s) => n + s.perMonth, 0));
   return [
-    t('🔁 Charges that repeat (from what\'s logged):', '🔁 รายการที่เรียกเก็บซ้ำ (จากที่บันทึกไว้):'),
+    t('🔁 Your subscriptions and charges that repeat (📌 = you told me; the rest are found in the log):', '🔁 ค่าสมาชิกและรายการที่เรียกเก็บซ้ำ (📌 = คุณบอกไว้ ที่เหลือพบจากรายการที่บันทึก):'),
     ...active.map(line),
     ...(active.length ? [t(`About ${baht(perMonth)} a month together (${baht(perMonth * 12)} a year).`, `รวมประมาณเดือนละ ${baht(perMonth)} (ปีละ ${baht(perMonth * 12)})`)] : []),
     ...(stopped.length ? [t(`Seem to have stopped: ${stopped.map((s) => `${s.payee} (last ${shortDay(s.last)})`).join(', ')}.`, `ดูเหมือนหยุดแล้ว: ${stopped.map((s) => `${s.payee} (ล่าสุด ${shortDay(s.last)})`).join(', ')}`)] : []),
   ].join('\n');
+}
+
+const addDay = (d: string, n: number) => new Date(dayMs(d) + n * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * For the evening money check: what's charged tomorrow (saved subscriptions on their day, and ones found in the log
+ * on the expected day), once per charge, unless that charge is already logged.
+ */
+export function subscriptionReminders(store: Store, chatKey: string, now: Date, timeZone: string): string[] {
+  const today = localClock(now, timeZone).day;
+  const tomorrow = addDay(today, 1);
+  const due = allSubscriptions(store, chatKey, tomorrow).filter((s) => !s.stopped && s.next === tomorrow && !(s.last && gapDays(s.last, tomorrow) <= 5));
+  const fresh = due.filter((s) => {
+    const key = `sub-remind:${chatKey}:${norm(s.payee)}`;
+    if (store.ranOn(key) === tomorrow) return false;
+    store.markRan(key, tomorrow);
+    return true;
+  });
+  if (!fresh.length) return [];
+  const item = (s: Subscription) => `${s.payee} ${baht(s.amount)}${s.saved ? '' : t(' (likely, from past charges)', ' (น่าจะ จากรายการที่ผ่านมา)')}`;
+  return [t(`🔁 Charged tomorrow: ${fresh.map(item).join(' · ')}. Make sure there's enough on the card or account.`, `🔁 พรุ่งนี้จะถูกเรียกเก็บ: ${fresh.map(item).join(' · ')} ตรวจสอบว่ามีเงินในบัตรหรือบัญชีพอ`)];
+}
+
+/**
+ * A note when the log shows a repeating charge that wasn't there before (the first time this runs, what's already
+ * there is taken as known, so it doesn't announce them all at once).
+ */
+export function newSubscriptionNotes(store: Store, chatKey: string, now: Date, timeZone: string): string[] {
+  const today = localClock(now, timeZone).day;
+  const found = allSubscriptions(store, chatKey, today).filter((s) => !s.saved && !s.stopped);
+  const key = (s: Subscription) => `${norm(s.payee)}:${s.cadence}`;
+  const seen = store.budget(chatKey).subscriptionsSeen;
+  const keys = found.map(key);
+  if (!seen) {
+    store.updateBudget(chatKey, { subscriptionsSeen: keys });
+    return [];
+  }
+  const fresh = found.filter((s) => !seen.includes(key(s)));
+  if (!fresh.length) return [];
+  store.updateBudget(chatKey, { subscriptionsSeen: [...seen, ...fresh.map(key)].slice(-200) });
+  return fresh.map((s) =>
+    s.cadence === 'monthly'
+      ? t(`🔁 New repeating charge spotted: ${s.payee} ${baht(s.amount)} a month (${s.count} charges, last ${shortDay(s.last)}). I'll remind you the evening before the next one, about ${shortDay(s.next)}. /subscriptions lists them all.`, `🔁 พบรายการเรียกเก็บซ้ำใหม่: ${s.payee} ${baht(s.amount)} ต่อเดือน (${s.count} ครั้ง ล่าสุด ${shortDay(s.last)}) จะเตือนตอนเย็นก่อนครั้งถัดไป ประมาณ ${shortDay(s.next)} ดูทั้งหมดที่ /subscriptions`)
+      : t(`🔁 New yearly charge spotted: ${s.payee} ${baht(s.amount)} a year (last ${shortDay(s.last)}, next about ${shortDay(s.next)}). /subscriptions lists them all.`, `🔁 พบรายการเรียกเก็บรายปีใหม่: ${s.payee} ${baht(s.amount)} ต่อปี (ล่าสุด ${shortDay(s.last)} ครั้งถัดไปประมาณ ${shortDay(s.next)}) ดูทั้งหมดที่ /subscriptions`),
+  );
 }
 
 const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${baht(Math.abs(Math.round(n)))}`;
@@ -168,7 +296,7 @@ export function monthSummary(store: Store, chatKey: string, now: Date, timeZone:
     const nowBal = accountStatus(all, a).balance;
     lines.push(t(`🏦 ${a.name}: ${signed(moved)} over the month (logged), now ${baht(nowBal)}`, `🏦 ${a.name}: ${signed(moved)} ตลอดเดือน (ตามที่บันทึก) ตอนนี้ ${baht(nowBal)}`));
   }
-  const subs = findSubscriptions(all, localClock(now, timeZone).day).filter((s) => !s.stopped);
+  const subs = allSubscriptions(store, chatKey, localClock(now, timeZone).day).filter((s) => !s.stopped);
   if (subs.length) {
     const perMonth = Math.round(subs.reduce((n, s) => n + s.perMonth, 0));
     lines.push(t(`🔁 Repeating charges: about ${baht(perMonth)} a month (${subs.length}; /subscriptions)`, `🔁 รายการเรียกเก็บซ้ำ: ประมาณเดือนละ ${baht(perMonth)} (${subs.length} รายการ; /subscriptions)`));
