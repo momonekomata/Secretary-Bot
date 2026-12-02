@@ -9,7 +9,7 @@ import { barcodeDigits } from './barcode';
 import { foodLine, lookupBarcode } from './fooddb';
 import { usdaLine, usdaSearch } from './nutrition';
 import { fetchThaiFcd, saveThaiFcd, thaiFcdRef } from './thaifcd';
-import { budgetAlerts, CATEGORY_KEYS, findCategory, logTxn, report, scanEmail, scanSummary, txnLine } from './money';
+import { budgetAlerts, cardPaymentCheck, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, report, scanEmail, scanSummary, txnLine } from './money';
 import { fetchNews, formatNews } from './news';
 import type { City, Store } from './store';
 import { formatTime, localClock, localDay, parseHHMM, REPEATS, type Repeat } from './time';
@@ -321,6 +321,8 @@ const MONEY: ToolSpec[] = [
           category: oneOf(CATEGORY_KEYS, 'Best-fitting category. Use "own" for moves between the user\'s own accounts, "savings" for savings/investment accounts, "card_payment" for paying a credit card bill.'),
           payee: str('Shop or person paid (or who paid the user), as written.'),
           account: str('Paid from (or into): bank or wallet and the last digits, e.g. "ttb x123-4", or "".'),
+          paid_with: oneOf(['card', 'bank', 'wallet', 'cash', ''], 'How it was paid: "card" credit card, "bank" transfer/QR/debit card, "wallet" e-wallet or prepaid card (TrueMoney, Starbucks card), "cash"; "" if you can\'t tell.'),
+          card: str('The credit card: the one used for a purchase, or the one a card_payment paid off, e.g. "KTC x1234"; "" if none or unknown.'),
           ref: str('Reference / transaction number from the slip, or "".'),
           note: str('A few words (what it was for), or "".'),
           discount: num('Part paid by a co-pay scheme or discount, e.g. the ไทยช่วยไทย 60/40 share; 0 if none.'),
@@ -331,7 +333,15 @@ const MONEY: ToolSpec[] = [
   {
     name: 'money_edit',
     description: 'Change a logged transaction (e.g. once the user says what a transfer was for). Pass "" to keep a field.',
-    parameters: obj({ id: int('Transaction number.'), category: str(`New category (${CATEGORY_KEYS.join(', ')}), or "".`), payee: str('New payee, or "".'), note: str('New note, or "".'), amount: num('New amount, or 0 to keep.') }),
+    parameters: obj({
+      id: int('Transaction number.'),
+      category: str(`New category (${CATEGORY_KEYS.join(', ')}), or "".`),
+      payee: str('New payee, or "".'),
+      note: str('New note, or "".'),
+      amount: num('New amount, or 0 to keep.'),
+      paid_with: str('How it was paid: card, bank, wallet or cash; or "".'),
+      card: str('The credit card used (or paid off, for a card_payment), e.g. "KTC x1234"; or "".'),
+    }),
   },
   { name: 'money_remove', description: 'Delete a logged transaction by number.', parameters: obj({ id: int('Transaction number.') }) },
   {
@@ -933,6 +943,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         if (!items.length) return fail('No transactions given.');
         const source = s('source') === 'slip' ? 'slip' : 'chat';
         const lines: string[] = [];
+        const unknown: number[] = [];
         for (const it of items) {
           const amount = Number(it.amount);
           if (!(amount > 0)) {
@@ -943,12 +954,16 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
           const r = logTxn(
             ctx.store,
             ctx.chatKey,
-            { date: str('date'), time: str('time'), amount, currency: str('currency'), category: str('category'), payee: str('payee'), account: str('account'), ref: str('ref'), note: str('note'), discount: Number(it.discount) || 0, source },
+            { date: str('date'), time: str('time'), amount, currency: str('currency'), category: str('category'), payee: str('payee'), account: str('account'), ref: str('ref'), note: str('note'), discount: Number(it.discount) || 0, source, paidWith: str('paid_with'), card: str('card') },
             tz,
             now,
           );
           lines.push(`${r.duplicate ? 'Already logged' : 'Logged'} ${txnLine(r.txn)}`);
+          if (r.duplicate) continue;
+          if (r.txn.category === 'card_payment') lines.push(cardPaymentCheck(ctx.store.money(ctx.chatKey), r.txn));
+          else if (flowOf(r.txn.category) === 'out' && !r.txn.currency && !methodOf(r.txn)) unknown.push(r.txn.id);
         }
+        if (unknown.length) lines.push(`How ${unknown.map((id) => `#${id}`).join(', ')} was paid is unknown: ask the user in one short question (credit card, transfer/QR, e-wallet or cash; which card) and set it with money_edit.`);
         const alerts = budgetAlerts(ctx.store, ctx.chatKey, now, tz);
         return ok([...lines, ...alerts, '', report(ctx.store, ctx.chatKey, now, tz)].join('\n'));
       }
@@ -958,8 +973,23 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         if (s('payee')) patch.payee = s('payee').slice(0, 120);
         if (s('note')) patch.note = s('note').slice(0, 120);
         if (Number(a.amount) > 0) patch.amount = Math.round(Number(a.amount) * 100) / 100;
+        if (s('paid_with')) {
+          const m = findMethod(s('paid_with'));
+          if (!m) return fail(`"${s('paid_with')}" isn't a way to pay: use card, bank, wallet or cash.`);
+          patch.method = m;
+          if (m !== 'card') patch.card = undefined;
+        }
+        if (s('card')) {
+          patch.card = s('card').slice(0, 60);
+          if (!patch.method) patch.method = 'card';
+        }
         const t = ctx.store.updateMoney(ctx.chatKey, Number(a.id), patch);
-        return t ? ok(`Updated ${txnLine(t)}`) : fail(`No transaction #${a.id}.`);
+        if (!t) return fail(`No transaction #${a.id}.`);
+        if (t.category === 'card_payment') {
+          if (t.method) ctx.store.updateMoney(ctx.chatKey, t.id, { method: undefined });
+          return ok(`Updated ${txnLine(t)}\n${cardPaymentCheck(ctx.store.money(ctx.chatKey), t)}`);
+        }
+        return ok(`Updated ${txnLine(t)}`);
       }
       case 'money_remove': {
         const t = ctx.store.removeMoney(ctx.chatKey, Number(a.id));

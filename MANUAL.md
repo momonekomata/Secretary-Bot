@@ -113,6 +113,8 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | `/budget set food 6000` | Budget for one category (`0` removes it) |
 | `/budget start 25` | Budget month runs payday to payday (from the 25th) |
 | `/budget edit 12 food` | Change a transaction's category |
+| `/budget paid 12 card KTC x1234` | How it was paid: `card` (and which card), `bank`, `wallet` or `cash` |
+| `/budget cards` | What's on each credit card since its last bill payment |
 | `/budget remove 12` | Delete a transaction |
 | `/budget scan [days]` | Read receipts, card alerts, bills and salary from Gmail (default 30 days) |
 
@@ -313,6 +315,22 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
 - `/budget start 25` makes the budget month run from payday to payday.
 - **Warnings** come at 80% and 100% of any budget, once each per month: right after logging, and in the 21:00 check.
 - The morning briefing includes yesterday's spending and the month so far.
+
+### 9.3a Credit cards and how you paid
+- **Each purchase counts once, when you make it.** Paying the card bill later is 💳 card_payment, which isn't spending
+  (it shows under "Not counted as spending"). When you mention a bill payment, say it's the card bill: "paid the KTC bill
+  12,400".
+- Every spending entry notes **how it was paid**: 💳 credit card (and which card), 🏦 bank / QR (transfers, PromptPay,
+  debit cards), 📱 e-wallet (TrueMoney, prepaid cards like Starbucks) or 💵 cash. Slips are bank or e-wallet; card alerts
+  and receipts often show the card. When Runa can't tell, she asks in one short question.
+- `/budget` adds a **Paid with** line (with a total per card) and, for each card, what's been logged on it since its last
+  bill payment. `/budget cards` shows just the cards.
+- **Checking the bill:** when a card bill payment is logged, Runa compares it with the purchases logged on that card since
+  the payment before. A difference can be fine (purchases after the statement date, interest or fees) or mean something
+  wasn't logged.
+- Cards are matched by their last 4 digits (or the issuer's name when there are none), so "KTC x1234" and
+  "KTC VISA ****1234" are the same card.
+- Fix one with `/budget paid 12 cash`, `/budget paid 12 card UOB x5678`, by telling Runa, or in the app.
 
 ### 9.4 From your email
 - `/budget scan` (or `/budget scan 90`) reads Gmail for:
@@ -770,8 +788,10 @@ watch data for the last 14 days (steps, and sleep by stage: deep, REM, light, aw
 name, brand or barcode; 🗑 deletes).
 
 **Money**: a budget month (‹ › for earlier ones): spent against the budget, income, spending by day, by category
-(tap a category to see only its transactions) and each category's own budget. Change a transaction's category from its
-menu, or 🗑 delete it. **Scan email now** reads the last 14 days of receipts, card alerts and bills from Gmail.
+(tap a category to see only its transactions) and each category's own budget. **On your credit cards** shows what's
+on each card since its last bill payment, and **How you paid** splits the spending into card, bank / QR, e-wallet, cash
+and not set (tap one to see its transactions). Change a transaction's category or how it was paid (picking a card asks
+which one) from its menus, or 🗑 delete it. **Scan email now** reads the last 14 days of receipts, card alerts and bills from Gmail.
 
 Every chart has a **Table** under it with the same numbers, and shows the value when you touch or focus a bar.
 

@@ -26,26 +26,48 @@ function summaryCard(d) {
     ${Object.keys(d.foreign).length ? `<p class="muted small" style="margin:4px 0 0">${esc(T('foreign'))}: ${Object.entries(d.foreign).map(([c, n]) => `${num(n, { maximumFractionDigits: 2 })} ${esc(c)}`).join(' · ')}</p>` : ''}</section>`;
 }
 
+/** What's on each credit card since its last bill payment (this month's view only). */
+function cardsCard(d) {
+  if (!d.cards.length) return '';
+  const rows = d.cards.map(
+    (c) => `<li><span class="grow"><strong>💳 ${esc(c.name)}</strong><br><span class="muted small">${esc(T('cardSince', { d: dayLabel(c.since, { day: 'numeric', month: 'short' }), n: c.count }))} · ${esc(c.lastPayment ? T('cardLastPaid', { n: baht(c.lastPayment.amount), d: dayLabel(c.lastPayment.day, { day: 'numeric', month: 'short' }) }) : T('cardNoPayment'))}</span></span><span class="time">${baht(c.spent)}</span></li>`,
+  );
+  return `<section class="card"><h2>💳 ${esc(T('onCards'))}</h2><p class="small muted" style="margin:0">${esc(T('onCardsHint'))}</p><ul class="list">${rows.join('')}</ul></section>`;
+}
+
+function filterName(d, filter) {
+  if (filter.startsWith('m:')) return d.methods.find((m) => m.key === filter.slice(2))?.label ?? d.unsetLabel;
+  return d.allCategories.find((c) => c.key === filter)?.label ?? filter;
+}
+
 function txnList(d, filter) {
   const options = (sel) => d.allCategories.map((c) => `<option value="${esc(c.key)}" ${c.key === sel ? 'selected' : ''}>${esc(c.label)}</option>`).join('');
+  // How it was paid: only for spending. "Not set" shows until it's picked.
+  const methods = (x) =>
+    `<select data-method="${x.id}" aria-label="${esc(T('paidWith'))}">${x.method ? '' : `<option value="" selected disabled>${esc(d.unsetLabel)}</option>`}${d.allMethods.map((m) => `<option value="${esc(m.key)}" ${m.key === x.method ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select>`;
   const rows = d.txns.map(
     (x) => `<li class="txn" data-row="${x.id}"><span class="grow"><strong>${esc(x.payee || x.label)}</strong><br>
-      <span class="muted small">${esc(dayLabel(x.day))} · </span><select data-cat="${x.id}" aria-label="${esc(T('category'))}">${options(x.category)}</select>${x.note ? `<br><span class="muted small">${esc(x.note)}</span>` : ''}</span>
+      <span class="muted small">${esc(dayLabel(x.day))} · </span><select data-cat="${x.id}" aria-label="${esc(T('category'))}">${options(x.category)}</select>
+      ${x.flow === 'out' && !x.currency ? ` ${methods(x)}${x.method === 'card' && x.card ? ` <span class="muted small">${esc(x.card)}</span>` : ''}` : ''}
+      ${x.category === 'card_payment' && x.card ? `<br><span class="muted small">${esc(T('paysOff', { c: x.card }))}</span>` : ''}${x.note ? `<br><span class="muted small">${esc(x.note)}</span>` : ''}</span>
       <span class="time" style="color:${x.flow === 'in' ? 'var(--good-text)' : 'var(--ink)'}">${x.flow === 'in' ? '+' : ''}${esc(amount(x))}</span>
       <button class="icon-del" type="button" data-del="${x.id}" aria-label="${esc(T('delete'))}">🗑</button></li>`,
   );
-  return `<section class="card"><h2>🧾 ${esc(T('transactions'))}${filter ? ` · ${esc(d.allCategories.find((c) => c.key === filter)?.label ?? filter)} <button class="chip" type="button" id="clear-filter">✕ ${esc(T('all'))}</button>` : ''}</h2>
+  return `<section class="card"><h2>🧾 ${esc(T('transactions'))}${filter ? ` · ${esc(filterName(d, filter))} <button class="chip" type="button" id="clear-filter">✕ ${esc(T('all'))}</button>` : ''}</h2>
     ${rows.length ? `<ul class="list">${rows.join('')}</ul>` : `<p class="empty">${esc(T('noMoney'))}</p>`}</section>`;
 }
 
 export async function render(el, ctx, back = 0, filter = '') {
-  const d = await api(`/money?back=${back}${filter ? `&category=${encodeURIComponent(filter)}` : ''}`);
+  const q = !filter ? '' : filter.startsWith('m:') ? `&method=${encodeURIComponent(filter.slice(2))}` : `&category=${encodeURIComponent(filter)}`;
+  const d = await api(`/money?back=${back}${q}`);
   el.innerHTML = `<h1>${esc(T('money'))}</h1>
     <div class="daynav"><button class="icon-btn" type="button" id="prev" aria-label="${esc(T('prevMonth'))}">‹</button><strong>${esc(d.label)}</strong>
       <button class="icon-btn" type="button" id="next" aria-label="${esc(T('nextMonth'))}" ${back === 0 ? 'disabled' : ''}>›</button></div>
     ${summaryCard(d)}
+    ${cardsCard(d)}
     <section class="card"><h2>📊 ${esc(T('byDay'))}</h2><div id="daily"></div></section>
     <section class="card"><h2>🏷️ ${esc(T('byCategory'))}</h2>${d.categories.some((c) => c.spent > 0) ? '<div id="cats"></div>' : `<p class="empty">${esc(T('noMoney'))}</p>`}</section>
+    ${d.methods.some((m) => m.spent > 0) ? `<section class="card"><h2>💳 ${esc(T('byMethod'))}</h2><div id="methods"></div></section>` : ''}
     ${d.categories.some((c) => c.budget) ? `<section class="card"><h2>🎯 ${esc(T('categoryBudgets'))}</h2><div id="budgets"></div></section>` : ''}
     ${txnList(d, filter)}
     ${d.scan ? `<section class="card"><h2>📧 ${esc(T('gmail'))}</h2><p class="small muted" style="margin:0 0 10px">${esc(T('scanHint'))}</p><button class="btn ghost" type="button" id="scan">${esc(T('scanNow'))}</button><p class="small" id="scan-out"></p></section>` : ''}`;
@@ -69,6 +91,17 @@ export async function render(el, ctx, back = 0, filter = '') {
       { onClick: (r) => render(el, ctx, back, r.key) },
     );
   }
+  // How it was paid: ranked bars on one scale, the card row naming each card when there are several. Tap to filter.
+  const methodsEl = el.querySelector('#methods');
+  if (methodsEl) {
+    meterList(
+      methodsEl,
+      d.methods
+        .filter((m) => m.spent > 0)
+        .map((m) => ({ key: `m:${m.key}`, label: m.cards.length > 1 ? `${m.label} · ${m.cards.map((c) => `${c.name} ${baht(c.spent)}`).join(', ')}` : m.cards.length ? `${m.label} · ${m.cards[0].name}` : m.label, value: m.spent, valueText: baht(m.spent) })),
+      { onClick: (r) => render(el, ctx, back, r.key) },
+    );
+  }
   // Category budgets: each row a meter against its own budget; near and over switch to a status colour + icon + label.
   const budgets = el.querySelector('#budgets');
   if (budgets) {
@@ -81,6 +114,19 @@ export async function render(el, ctx, back = 0, filter = '') {
   el.querySelectorAll('[data-cat]').forEach((s) =>
     s.addEventListener('change', async () => {
       await api(`/money/${s.dataset.cat}`, { method: 'PUT', body: { category: s.value } });
+      toast(T('saved'));
+      await render(el, ctx, back, filter);
+    }),
+  );
+  el.querySelectorAll('[data-method]').forEach((s) =>
+    s.addEventListener('change', async () => {
+      const body = { method: s.value };
+      if (s.value === 'card') {
+        const card = prompt(T('whichCard'));
+        if (card === null) return void (await render(el, ctx, back, filter));
+        if (card.trim()) body.card = card.trim();
+      }
+      await api(`/money/${s.dataset.method}`, { method: 'PUT', body });
       toast(T('saved'));
       await render(el, ctx, back, filter);
     }),
