@@ -117,6 +117,9 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | `/budget paid 12 card KTC x1234` | How it was paid: `card` (and which card), `bank`, `wallet` or `cash` |
 | `/budget cards` | What's on each credit card since its last bill payment |
 | `/budget loan Car loan 12500 due 15 owed 380000 until 2029-06` | Save a loan for instalment reminders (`owed`, `until` and `remind 5` are optional); `/budget loans` lists them, `/budget loan Car loan off` forgets one |
+| `/budget payee GameCo, GAMEPAY 3000` | A monthly limit at some shops (any of the names); `/budget payees` lists them, `/budget payee GameCo off` removes one |
+| `/budget month [2]` | How last month went (or the month before), against the month before it |
+| `/subscriptions` | Charges that repeat every month or year, with the next expected charge and the total per month |
 | `/budget account ttb x1234 52300` | Track what's in an account (bank, e-wallet or cash); `/budget accounts` lists them, `/budget account ttb x1234 off` stops tracking one |
 | `/budget card KTC x1234 statement 5 due 25` | A card's statement and due days, for bill reminders (`remind 5` to start 5 days before; `/budget card KTC off` forgets them) |
 | `/budget remove 12` | Delete a transaction |
@@ -296,6 +299,16 @@ Send `/brief` to get the morning briefing any time.
 - **Card statements** (a photo or a PDF): it logs every purchase on it, using each row's transaction date (not the posting date) and reading the year 69 as 2569 = 2026.
   Purchases already logged from a slip or card alert are recognised (same amount, a day either side, same shop or card) and skipped; if the earlier entry didn't say which card, the statement fills it in.
   Payment rows (PAYMENT, ชำระเงิน) are skipped, since the bill payment is logged from your bank slip; fees and interest go under fees.
+- **Statement check:** after logging a card or bank statement, Runa checks it against the log row by row. The bot does the
+  matching itself: the same amount within 3 days, the same shop preferred. She then tells you:
+  - **rows that still aren't logged** (and logs them);
+  - **logged entries that aren't on the statement**: maybe on the next one, on another card, a duplicate or a wrong
+    amount. She asks before changing anything;
+  - whether the statement's total agrees with its rows (an earlier balance, interest or fees can make it differ).
+
+  A **card statement's** amount to pay, due date and minimum are kept for the bill reminder (9.3a). If the card's
+  statement and due days weren't set, they're set from the statement. A **bank statement's** closing balance resets a
+  tracked account (9.3c) and says how far the log was off.
 - **Your slips and statements are kept** on the NAS (`data/receipts/`) with the transactions read from them. A 📎 on a transaction in the app's Money screen opens its slip or statement, and Runa can look at it again ("check #34 against its slip"). A file is deleted when the last transaction read from it is deleted. Photos you send for anything else (food, signs) aren't kept.
 - **Co-pay schemes** (ไทยช่วยไทย 60/40 and similar): it logs what you paid and notes how much the scheme paid for you.
 - **Just tell it:** "haircut 350", "paid the electricity bill 1,240", "salary came in, 45,000".
@@ -332,6 +345,26 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
 - `/budget` shows how much you've spent and what's left (with a per-day amount), each category against its limit, income, money moved to savings, and how much co-pay schemes saved you.
 - `/budget start 25` makes the budget month run from payday to payday.
 - **Warnings** come at 80% and 100% of any budget, once each per month: right after logging, and in the 21:00 check.
+- **Limits at some shops:** for spending that isn't a whole category, e.g. game top-ups:
+  - set one with `/budget payee GameCo, GAMEPAY 3000`, by telling Runa ("no more than 3,000 a month on GameCo"),
+    or in the app (Money → 🎯 Shop limits). Any of the names in a payee or note counts;
+  - `/budget` and `/budget payees` show each one against its limit, with the same 80% and 100% warnings;
+  - `/budget payee GameCo off` removes it.
+- **Month summary:** in the first days of a new budget month, the evening check also sends how the last month went:
+  - spending against the budget and the month before, income and net;
+  - the main categories with their change, and what went up the most;
+  - the three biggest expenses, shop limits, and how each tracked account moved;
+  - your repeating charges.
+
+  `/budget month` shows it any time (`/budget month 2` for the month before), or ask "how did last month go?". In the
+  app: Money → 📊 Month summary.
+- **Repeating charges:** `/subscriptions` (or "what subscriptions do I have?") lists what's charged every month or year:
+  - it's worked out from the log: the same payee and about the same amount, about a month (or a year) apart;
+  - each one shows the next expected charge, plus the total per month and per year;
+  - ones that seem to have stopped are listed separately;
+  - shops you visit often aren't counted.
+
+  In the app: Money → 🔁 Repeating charges.
 - The morning briefing includes yesterday's spending and the month so far.
 - **Totals for one shop or card:** ask "how much did I spend at Grab this month?" or "what's on my KTC card?". Runa filters the log by shop or card and quotes the exact count, total and per-day amounts worked out by the bot (it never adds the numbers up itself), with every matching transaction listed so you can check them. Amounts read from a picture that aren't logged are added up the same way. Any reply that lists amounts and states a total is also checked by the bot: if the total is wrong, a 🧮 correction with the right sum is added under it. She only answers about spending from what's logged; if it isn't logged she says so and asks for the slip or statement.
 
@@ -353,7 +386,8 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
 - **Statement and due days:** tell Runa "KTC x1234 closes on the 5th, due on the 25th", use
   `/budget card KTC x1234 statement 5 due 25`, or tap 🗓️ under the card in the app. Then:
   - **Bill reminders** come with the evening money check, from 3 days before the due date (`remind 5` for 5 days),
-    with the amount logged on that statement. They stop once a payment for the card is logged, and turn into an overdue
+    with the amount logged on that statement. Once Runa has read the bank's statement, they use what the bank asks for,
+    with the minimum, and count part payments ("฿1,000 paid so far, ฿1,200 left"). They stop once a payment for the card is logged, and turn into an overdue
     warning for up to a week after the due date. Statements with nothing logged on them don't remind.
   - **Bill checks** compare a payment with the purchases on the statement it pays (purchases up to and including the
     statement day). Purchases made after the statement closed go on the next one, so they no longer show as a mismatch.

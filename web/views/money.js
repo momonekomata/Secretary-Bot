@@ -95,6 +95,40 @@ function accountsCard(d) {
     <button class="chip" type="button" id="add-account" style="margin-top:8px">＋ ${esc(T('addAccount'))}</button>${accountForm(null)}</section>`;
 }
 
+/** Monthly limits at some shops (e.g. game top-ups), with what's been spent there this month. */
+function payeesCard(d) {
+  const rows = d.payees.map((p) => {
+    const pct = Math.round((p.spent / p.limit) * 100);
+    return `<li><span class="grow"><strong>${esc(p.name)}</strong>${p.words.length > 1 ? `<br><span class="muted small">${esc(p.words.join(', '))}</span>` : ''}</span>
+      <span class="time" ${p.spent > p.limit ? 'style="color:var(--critical)"' : ''}>${baht(p.spent)} / ${baht(p.limit)} (${pct}%)</span>
+      <button class="icon-del" type="button" data-delpayee="${esc(p.name)}" aria-label="${esc(T('delete'))}">🗑</button></li>`;
+  });
+  return `<section class="card"><h2>🎯 ${esc(T('shopLimits'))}</h2>
+    ${rows.length ? `<ul class="list">${rows.join('')}</ul>` : `<p class="small muted" style="margin:0">${esc(T('shopLimitsHint'))}</p>`}
+    <form class="inline" id="add-payee"><input name="words" required maxlength="200" placeholder="${esc(T('shopNames'))}" aria-label="${esc(T('shopNames'))}">
+      <input name="limit" type="number" min="1" step="1" required inputmode="numeric" placeholder="${esc(T('perMonth'))}" aria-label="${esc(T('perMonth'))}" style="max-width:110px">
+      <button class="btn ghost" type="submit">＋</button></form></section>`;
+}
+
+/** Charges that repeat, found from the log. Current month only. */
+function subscriptionsCard(d) {
+  if (d.back !== 0 || !d.subscriptions.length) return '';
+  const active = d.subscriptions.filter((x) => !x.stopped);
+  const stopped = d.subscriptions.filter((x) => x.stopped);
+  const perMonth = Math.round(active.reduce((n, x) => n + x.perMonth, 0));
+  const row = (x) =>
+    `<li><span class="grow">${esc(x.payee)}<br><span class="muted small">${esc(T(x.cadence === 'monthly' ? 'subMonthly' : 'subYearly', { n: x.count, d: short(x.last), next: short(x.next) }))}</span></span><span class="time">${baht(x.amount)}</span></li>`;
+  return `<section class="card"><h2>🔁 ${esc(T('subscriptions'))}${active.length ? ` · ${esc(T('perMonthShort', { n: baht(perMonth) }))}` : ''}</h2>
+    ${active.length ? `<ul class="list">${active.map(row).join('')}</ul>` : ''}
+    ${stopped.length ? `<p class="small muted" style="margin:8px 0 0">${esc(T('subStopped'))}: ${esc(stopped.map((x) => `${x.payee} (${short(x.last)})`).join(', '))}</p>` : ''}</section>`;
+}
+
+/** How a finished month went: last month's from the current month, or the one shown. */
+function monthCard(d) {
+  return `<section class="card"><h2>📊 ${esc(T('monthSummary'))}</h2>
+    <button class="btn ghost" type="button" id="month-summary">${esc(T(d.back === 0 ? 'howLastMonth' : 'howThisMonth'))}</button><pre class="status" id="month-out"></pre></section>`;
+}
+
 /** One loan's form: add (no loan) or edit. Owed left empty keeps the saved balance. */
 function loanForm(l) {
   return `<form class="loan-form" ${l ? `data-loan="${esc(l.name)}"` : ''} hidden style="margin-top:8px">
@@ -186,6 +220,9 @@ export async function render(el, ctx, back = 0, filter = '') {
     <section class="card"><h2>🏷️ ${esc(T('byCategory'))}</h2>${d.categories.some((c) => c.spent > 0) ? '<div id="cats"></div>' : `<p class="empty">${esc(T('noMoney'))}</p>`}</section>
     ${d.methods.some((m) => m.spent > 0) ? `<section class="card"><h2>💳 ${esc(T('byMethod'))}</h2><div id="methods"></div></section>` : ''}
     ${d.categories.some((c) => c.budget) ? `<section class="card"><h2>🎯 ${esc(T('categoryBudgets'))}</h2><div id="budgets"></div></section>` : ''}
+    ${payeesCard(d)}
+    ${subscriptionsCard(d)}
+    ${monthCard(d)}
     ${txnList(d, filter)}
     ${d.scan ? `<section class="card"><h2>📧 ${esc(T('gmail'))}</h2><p class="small muted" style="margin:0 0 10px">${esc(T('scanHint'))}</p><button class="btn ghost" type="button" id="scan">${esc(T('scanNow'))}</button><p class="small" id="scan-out"></p></section>` : ''}`;
 
@@ -268,6 +305,35 @@ export async function render(el, ctx, back = 0, filter = '') {
       await render(el, ctx, back, filter);
     }),
   );
+  el.querySelectorAll('[data-delpayee]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      await api('/payee-limits', { method: 'PUT', body: { name: b.dataset.delpayee, limit: null } });
+      toast(T('saved'));
+      await render(el, ctx, back, filter);
+    }),
+  );
+  el.querySelector('#add-payee')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const words = e.target.words.value.trim();
+    try {
+      await api('/payee-limits', { method: 'PUT', body: { name: words.split(',')[0].trim(), words, limit: Number(e.target.limit.value) } });
+      toast(T('saved'));
+      await render(el, ctx, back, filter);
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+  el.querySelector('#month-summary')?.addEventListener('click', async (e) => {
+    const out = el.querySelector('#month-out');
+    e.target.disabled = true;
+    out.textContent = '…';
+    try {
+      out.textContent = (await api(`/money/summary?back=${Math.max(1, back)}`)).text;
+    } catch (err) {
+      out.textContent = err.message;
+    }
+    e.target.disabled = false;
+  });
   const loanForms = [...el.querySelectorAll('form.loan-form')];
   el.querySelectorAll('[data-editloan]').forEach((b) =>
     b.addEventListener('click', () => {

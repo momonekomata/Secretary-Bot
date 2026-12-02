@@ -14,6 +14,7 @@ import { t } from './i18n';
 import { bodyNumbers } from './health';
 import { fastingNote, summarize } from './fasting';
 import { loanDueReminders } from './loans';
+import { monthEndSummary } from './insights';
 import { briefingLine, budgetAlerts, cardDueReminders, scanEmail, scanSummary } from './money';
 import { formatDay as formatWatchDay } from './healthsync';
 import { resolveCity, wanikaniText } from './tools';
@@ -114,6 +115,9 @@ export class Briefings {
       const r = await scanEmail({ google, store: this.store, extract: (i, d) => this.agent.extract(i, d, 'money') }, chatKey, { days: 3, now, timeZone: this.cfg.timezone });
       if (r.added.length) parts.push(scanSummary(r));
     }
+    // In the first days of a new budget month: how the last one went (once).
+    const summary = monthEndSummary(this.store, chatKey, now, this.cfg.timezone);
+    if (summary) parts.push(summary);
     parts.push(...budgetAlerts(this.store, chatKey, now, this.cfg.timezone));
     // Credit card bills coming due (until a payment for the card is logged).
     parts.push(...cardDueReminders(this.store, chatKey, now, this.cfg.timezone));

@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import { Agent } from '../agent';
+import { Briefings } from '../briefings';
+import { runCommand } from '../commands';
+import { findSubscriptions, monthEndSummary, monthSummary, subscriptionsText } from '../insights';
+import { budgetAlerts, cardDueReminders, report } from '../money';
+import { Store } from '../store';
+import { runTool } from '../tools';
+import { echoProvider, NOW, testConfig } from './helpers';
+
+/** Made-up cards, shops and amounts only. NOW is 2026-11-07 17:00 in Bangkok. */
+const chat = 'telegram:1';
+const TZ = 'Asia/Bangkok';
+const at = (day: string, hour = 12) => new Date(`${day}T${String(hour - 7).padStart(2, '0')}:00:00Z`);
+
+function setup() {
+  const store = new Store(null);
+  const tool = (name: string, input: unknown, now = NOW) => runTool(name, input, { chatKey: chat, store, cfg: testConfig(), google: null, now: () => now });
+  const log = (o: Record<string, unknown>) =>
+    tool('money_log', {
+      source: 'chat',
+      items: [{ date: '2026-11-07', time: '12:00', amount: 100, currency: 'THB', category: 'food', payee: 'Shop', account: '', ref: '', note: '', discount: 0, paid_with: '', card: '', loan: '', interest: 0, from_file: 0, to_account: '', balance_after: -1, ...o }],
+    });
+  const cfg = testConfig();
+  const agent = new Agent(cfg, store, { gemini: echoProvider('ok').provider }, null, () => NOW);
+  const command = async (text: string, now = NOW) =>
+    (await runCommand(text, { chatKey: chat, userId: '1', agent, store, cfg, briefings: new Briefings(cfg, store, agent, () => now), status: async () => '', now: () => now }))?.text ?? '';
+  return { store, tool, log, command };
+}
+
+const row = (date: string, amount: number, payee: string, credit = false) => ({ date, amount, payee, credit });
+
+describe('checking a statement against the log', () => {
+  it('finds card rows never logged and logged ones not on it, and keeps what the bank asks for', async () => {
+    const { store, tool, log } = setup();
+    const card = { paid_with: 'card', card: 'Visa x1111', time: '' };
+    await log({ ...card, date: '2026-10-10', amount: 1000, category: 'fun', payee: 'GAME STORE' });
+    await log({ ...card, date: '2026-10-12', amount: 500, payee: 'Cafe' });
+    await log({ ...card, date: '2026-10-14', amount: 200, category: 'education', payee: 'Book shop' });
+    const rows = [row('2026-10-11', 1000, 'GAME STORE'), row('2026-10-12', 500, 'CAFE'), row('2026-10-12', 500, 'CAFE'), row('2026-10-20', 300, 'TAXI'), row('2026-10-21', 100, 'CAFE REFUND', true)];
+    const r = (await tool('statement_check', { kind: 'card', name: 'Visa x1111', from: '2026-09-26', to: '2026-10-25', rows, total: 2200, due_date: '2026-11-10', minimum: 220, closing_balance: -1 })).content;
+    expect(r).toContain('5 row(s), net ฿2,200');
+    expect(r).toContain('NOT LOGGED (3, net ฿700)');
+    expect(r).toContain('- 2026-10-12 ฿500 CAFE');
+    expect(r).toContain('- 2026-10-20 ฿300 TAXI');
+    expect(r).toContain('- 2026-10-21 +฿100 CAFE REFUND');
+    expect(r).toMatch(/LOGGED BUT NOT ON THE STATEMENT \(1\): #\d+ 2026-10-14 ฿200 Book shop/);
+    expect(r).toContain('Its statement day (25) and due day (10) are set from it');
+    expect(r).not.toContain('to pay, ฿'); // the total agrees with the rows
+    expect(store.budget(chat).cards).toEqual([{ name: 'Visa x1111', statementDay: 25, dueDay: 10, statement: { closed: '2026-10-25', total: 2200, due: '2026-11-10', minimum: 220 } }]);
+
+    // The reminder asks for what the bank asks for, and counts part payments.
+    expect(cardDueReminders(store, chat, NOW, TZ)[0]).toContain('The statement to 25 Oct asks for ฿2,200 (minimum ฿220).');
+    await log({ date: '2026-11-07', amount: 1000, category: 'card_payment', payee: 'Visa bill', card: 'Visa x1111', account: 'ttb x1234' });
+    expect(cardDueReminders(store, chat, NOW, TZ)[0]).toContain('฿1,000 paid so far, ฿1,200 left');
+    expect(report(store, chat, NOW, TZ)).toContain('฿2,200 on the bank\'s statement (logged ฿1,700, 3), due 10 Nov: paid ฿1,000, ฿1,200 still to pay');
+    const paid = (await log({ date: '2026-11-07', time: '13:00', amount: 1200, category: 'card_payment', payee: 'Visa bill', card: 'Visa x1111', account: 'ttb x1234' })).content;
+    expect(paid).toContain("The bank's statement asked for ฿2,200: It pays the statement in full.");
+    expect(cardDueReminders(store, chat, NOW, TZ)).toEqual([]);
+
+    // A total that doesn't match its rows is pointed out.
+    const off = (await tool('statement_check', { kind: 'card', name: 'Visa x1111', from: '2026-09-26', to: '2026-10-25', rows, total: 5000, due_date: '2026-11-10', minimum: 0, closing_balance: -1 })).content;
+    expect(off).toContain('The statement says ฿5,000 to pay, ฿2,800 more than its rows add up to');
+  });
+
+  it('sets a tracked bank account from the closing balance', async () => {
+    const { store, tool, log } = setup();
+    await tool('account_set', { name: 'ttb x1234', balance: 10000, remove: false }, at('2026-10-01', 9));
+    await log({ date: '2026-10-05', amount: 500, account: 'ttb x1234', paid_with: 'bank' });
+    const rows = [row('2026-10-05', 500, 'SHOP'), row('2026-10-10', 2000, 'SALARY', true)];
+    const r = (await tool('statement_check', { kind: 'account', name: 'TTB x1234', from: '2026-10-01', to: '2026-10-31', rows, total: -1, due_date: '', minimum: 0, closing_balance: 11500 })).content;
+    expect(r).toContain('2 row(s), net −฿1,500; logged 1 matching entr(y/ies), net ฿500.');
+    expect(r).toContain('NOT LOGGED (1, net −฿2,000):\n- 2026-10-10 +฿2,000 SALARY');
+    expect(r).toContain("ttb x1234 set to the statement's closing balance ฿11,500 as of 2026-10-31. That's ฿2,000 more than I worked out from the log (฿9,500)");
+    expect(store.budget(chat).accounts?.[0]).toMatchObject({ balance: 11500, balanceAt: '2026-10-31T16:59:59.000Z' });
+    // An account that isn't tracked: only an offer.
+    expect((await tool('statement_check', { kind: 'account', name: 'SCB x9999', from: '2026-10-01', to: '2026-10-31', rows, total: -1, due_date: '', minimum: 0, closing_balance: 100 })).content).toContain("SCB x9999 isn't tracked yet");
+  });
+});
+
+describe('limits at some shops', () => {
+  it('count any of the names, warn once at 80%, and show in reports and the app', async () => {
+    const { store, log, command } = setup();
+    expect(await command('/budget payee GameCo, GAMEPAY 3000')).toContain('Limit set: ฿3,000 a month at GameCo, GAMEPAY. This month so far: ฿0.');
+    await log({ date: '2026-11-03', amount: 1500, category: 'fun', payee: 'GAMEPAY CO.,LTD.' });
+    await log({ date: '2026-10-04', amount: 9000, category: 'fun', payee: 'GameCo' }); // last month
+    // The warning comes with the reply to the purchase that crossed 80%, and only once.
+    expect((await log({ date: '2026-11-04', amount: 1000, category: 'fun', payee: 'GameCo' })).content).toContain("⚠️ You've used 83% of your GameCo limit: ฿2,500 of ฿3,000.");
+    expect(budgetAlerts(store, chat, NOW, TZ)).toEqual([]);
+    expect(report(store, chat, NOW, TZ)).toContain('🎯 GameCo (GameCo, GAMEPAY) ฿2,500 / ฿3,000 (83%)');
+    expect(await command('/budget payees')).toContain('🎯 GameCo (GameCo, GAMEPAY) ฿2,500 / ฿3,000 (83%)');
+    expect((await log({ date: '2026-11-05', amount: 600, category: 'fun', payee: 'GameCo' })).content).toContain("🚨 You've gone over your GameCo limit: ฿3,100 of ฿3,000.");
+    expect(await command('/budget payee gameco off')).toContain('Removed the GameCo limit.');
+    expect(store.budget(chat).payees).toBeUndefined();
+  });
+
+  it('can be set by the AI', async () => {
+    const { store, tool } = setup();
+    expect((await tool('payee_limit_set', { name: 'Game top-ups', words: ['GameCo', 'GAMEPAY'], amount: 2000 })).content).toContain('Saved: Game top-ups (GameCo, GAMEPAY) limited to 2000 THB a month.');
+    expect(store.budget(chat).payees).toEqual([{ name: 'Game top-ups', words: ['GameCo', 'GAMEPAY'], limit: 2000 }]);
+    expect((await tool('payee_limit_set', { name: 'Game top-ups', words: [], amount: 0 })).content).toContain('Removed');
+  });
+});
+
+describe('repeating charges', () => {
+  it('finds monthly and yearly ones, and leaves out shops visited often', async () => {
+    const { store, log, command } = setup();
+    for (const d of ['2026-08-03', '2026-09-03', '2026-10-03', '2026-11-03']) await log({ date: d, amount: 419, category: 'subscriptions', payee: 'StreamFlix' });
+    for (const d of ['2025-06-10', '2026-06-10']) await log({ date: d, amount: 1200, category: 'subscriptions', payee: 'Cloud Storage Co' });
+    for (const d of ['2026-06-05', '2026-07-05', '2026-08-05']) await log({ date: d, amount: 900, category: 'health', payee: 'Old Gym' });
+    for (const d of ['2026-09-01', '2026-09-08', '2026-09-15', '2026-10-01', '2026-10-08', '2026-11-01']) await log({ date: d, amount: 350, category: 'groceries', payee: 'Fresh Mart' });
+    await log({ date: '2026-10-20', amount: 80, payee: 'StreamFlix' }); // a one-off at the same payee
+    const subs = findSubscriptions(store.money(chat), '2026-11-07');
+    expect(subs.map((s) => [s.payee, s.cadence, s.count, s.next, s.stopped])).toEqual([
+      ['StreamFlix', 'monthly', 4, '2026-12-03', false],
+      ['Cloud Storage Co', 'yearly', 2, '2027-06-10', false],
+      ['Old Gym', 'monthly', 3, '2026-09-05', true],
+    ]);
+    const text = subscriptionsText(store.money(chat), NOW, TZ);
+    expect(text).toContain('• StreamFlix ฿419 monthly (4×), last 3 Nov, next about 3 Dec');
+    expect(text).toContain('• Cloud Storage Co ฿1,200 yearly (2×), last 10 Jun, next about 10 Jun');
+    expect(text).toContain('About ฿519 a month together (฿6,228 a year).');
+    expect(text).toContain('Seem to have stopped: Old Gym (last 5 Aug).');
+    expect(text).not.toContain('Fresh Mart');
+    expect(await command('/subscriptions')).toBe(text);
+  });
+});
+
+describe('month summary', () => {
+  it('compares the finished month with the one before, and is sent once when the new month starts', async () => {
+    const { store, log } = setup();
+    await log({ date: '2026-09-10', amount: 1000, payee: 'Noodles' });
+    await log({ date: '2026-10-10', amount: 3000, payee: 'Restaurant' });
+    await log({ date: '2026-10-11', amount: 500, category: 'shopping', payee: 'Shoes' });
+    await log({ date: '2026-10-25', amount: 20000, category: 'salary', payee: 'Employer' });
+    const text = monthSummary(store, chat, NOW, TZ, 1)!;
+    expect(text).toContain('how the month went');
+    expect(text).toContain('Spent ฿3,500 · ↑ 250% vs ฿1,000 the month before');
+    expect(text).toContain('Income ฿20,000 · net +฿16,500');
+    expect(text).toContain('• 🍜 Food & drinks ฿3,000 (↑ 200%)');
+    expect(text).toContain('• 🛍️ Shopping ฿500 (new)');
+    expect(text).toContain('Up the most: 🍜 Food & drinks +฿2,000.');
+    expect(text).toContain('Biggest: ฿3,000 Restaurant (10 Oct) · ฿500 Shoes (11 Oct)');
+    expect(monthSummary(store, chat, NOW, TZ, 3)).toBeNull();
+    // Sent at the money check in the first days of the new month, once.
+    expect(monthEndSummary(store, chat, NOW, TZ)).toBeNull(); // 7 Nov: too late
+    const early = at('2026-11-02', 20);
+    expect(monthEndSummary(store, chat, early, TZ)).toBe(text);
+    expect(monthEndSummary(store, chat, early, TZ)).toBeNull();
+  });
+});
