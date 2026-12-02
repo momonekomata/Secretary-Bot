@@ -360,7 +360,7 @@ const MONEY: ToolSpec[] = [
       to: str('Range end YYYY-MM-DD (inclusive), or "".'),
       category: str('Only this category, or "".'),
       payee: str('Only transactions whose payee or note contains this text (e.g. "grab", "7-eleven"), or "".'),
-      card: str('Only purchases on this credit card (e.g. "Krungsri x1234"), or "".'),
+      card: str('Only purchases on this credit card (e.g. "KTC x1234"), or "".'),
       list_transactions: { type: 'boolean', description: 'Also list the transactions (with their numbers and dates).' },
     }),
   },
