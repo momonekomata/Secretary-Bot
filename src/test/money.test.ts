@@ -195,7 +195,7 @@ describe('/budget', () => {
 
   it('offers the email tool only with Gmail, and explains slips in the system prompt', () => {
     const prompt = systemPrompt({ botName: 'Bot', persona: '' }, true);
-    expect(prompt).toContain('Buddhist year: 2569 = 2026');
+    expect(prompt).toContain('Buddhist year: 2569 or 69 = 2026');
     expect(prompt).toContain('ไทยช่วยไทย 60/40');
     expect(prompt).toContain('money_scan_email');
     const names = toolSpecs({ wanikani: false, google: null, maps: false }).map((t) => t.name);

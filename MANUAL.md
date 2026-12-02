@@ -290,6 +290,8 @@ Send `/brief` to get the morning briefing any time.
   - the account it came from
   - the reference number
 - **Duplicates are skipped:** a slip sent twice, or an email about a payment already logged, isn't counted again.
+  Identical rows in one slip set or statement (say, five ฿3,000 top-ups on one day) are separate purchases and are all logged; sending the same statement again adds nothing new.
+- **Card statements:** it uses each row's transaction date, not the posting date, and reads the year 69 as 2569 = 2026.
 - **Co-pay schemes** (ไทยช่วยไทย 60/40 and similar): it logs what you paid and notes how much the scheme paid for you.
 - **Just tell it:** "haircut 350", "paid the electricity bill 1,240", "salary came in, 45,000".
 - **Unclear transfers:** it logs a transfer to a person or company and asks what it was for. Answer ("that was rent") and it fixes the category.
@@ -318,6 +320,7 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
 - `/budget start 25` makes the budget month run from payday to payday.
 - **Warnings** come at 80% and 100% of any budget, once each per month: right after logging, and in the 21:00 check.
 - The morning briefing includes yesterday's spending and the month so far.
+- **Totals for one shop or card:** ask "how much did I spend at Grab this month?" or "what's on my KTC card?". Runa filters the log by shop or card and quotes the exact count, total and per-day amounts worked out by the bot (it never adds the numbers up itself), with every matching transaction listed so you can check them. Amounts read from a picture that aren't logged are added up the same way.
 
 ### 9.3a Credit cards and how you paid
 - **Each purchase counts once, when you make it.** Paying the card bill later is 💳 card_payment, which isn't spending
