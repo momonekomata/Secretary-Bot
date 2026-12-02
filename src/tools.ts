@@ -9,7 +9,7 @@ import { barcodeDigits } from './barcode';
 import { foodLine, lookupBarcode } from './fooddb';
 import { usdaLine, usdaSearch } from './nutrition';
 import { fetchThaiFcd, saveThaiFcd, thaiFcdRef } from './thaifcd';
-import { budgetAlerts, cardPaymentCheck, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, report, scanEmail, scanSummary, txnLine } from './money';
+import { budgetAlerts, cardPaymentCheck, cleanCardInfo, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, report, scanEmail, scanSummary, txnLine } from './money';
 import { fetchNews, formatNews } from './news';
 import type { City, Store } from './store';
 import { formatTime, localClock, localDay, parseHHMM, REPEATS, type Repeat } from './time';
@@ -353,6 +353,19 @@ const MONEY: ToolSpec[] = [
       to: str('Range end YYYY-MM-DD (inclusive), or "".'),
       category: str('Only this category, or "".'),
       list_transactions: { type: 'boolean', description: 'Also list the transactions (with their numbers).' },
+    }),
+  },
+  {
+    name: 'card_dates_set',
+    description:
+      'Save a credit card\'s statement day and payment due day (days of the month), e.g. "KTC closes on the 5th, due the 25th". ' +
+      'The user then gets a reminder a few days before each due date until the bill payment is logged, and bill payments are checked against the statement. remove: true forgets them.',
+    parameters: obj({
+      card: str('The card, with its last 4 digits when known, e.g. "KTC x1234".'),
+      statement_day: int('Day of the month the statement closes (1-31).'),
+      due_day: int('Day of the month payment is due (1-31).'),
+      remind_days_before: int('How many days before the due date to start reminding (0-14); 0 for the default of 3.'),
+      remove: { type: 'boolean', description: 'Forget this card\'s dates instead.' },
     }),
   },
   {
@@ -960,7 +973,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
           );
           lines.push(`${r.duplicate ? 'Already logged' : 'Logged'} ${txnLine(r.txn)}`);
           if (r.duplicate) continue;
-          if (r.txn.category === 'card_payment') lines.push(cardPaymentCheck(ctx.store.money(ctx.chatKey), r.txn));
+          if (r.txn.category === 'card_payment') lines.push(cardPaymentCheck(ctx.store.money(ctx.chatKey), r.txn, ctx.store.budget(ctx.chatKey).cards));
           else if (flowOf(r.txn.category) === 'out' && !r.txn.currency && !methodOf(r.txn)) unknown.push(r.txn.id);
         }
         if (unknown.length) lines.push(`How ${unknown.map((id) => `#${id}`).join(', ')} was paid is unknown: ask the user in one short question (credit card, transfer/QR, e-wallet or cash; which card) and set it with money_edit.`);
@@ -987,7 +1000,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         if (!t) return fail(`No transaction #${a.id}.`);
         if (t.category === 'card_payment') {
           if (t.method) ctx.store.updateMoney(ctx.chatKey, t.id, { method: undefined });
-          return ok(`Updated ${txnLine(t)}\n${cardPaymentCheck(ctx.store.money(ctx.chatKey), t)}`);
+          return ok(`Updated ${txnLine(t)}\n${cardPaymentCheck(ctx.store.money(ctx.chatKey), t, ctx.store.budget(ctx.chatKey).cards)}`);
         }
         return ok(`Updated ${txnLine(t)}`);
       }
@@ -1000,6 +1013,18 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         const range = period === 'range' && /^\d{4}-\d{2}-\d{2}$/.test(s('from')) && /^\d{4}-\d{2}-\d{2}$/.test(s('to'));
         const category = s('category') ? findCategory(s('category')) ?? undefined : undefined;
         return ok(report(ctx.store, ctx.chatKey, now, tz, { back: period === 'last' ? 1 : 0, ...(range ? { from: s('from'), to: s('to') } : {}), category, list: a.list_transactions === true }));
+      }
+      case 'card_dates_set': {
+        const card = s('card').slice(0, 60);
+        if (!card) return fail('Which card?');
+        if (a.remove === true) {
+          setCardInfo(ctx.store, ctx.chatKey, card, null);
+          return ok(`Forgot the statement and due days of ${card}.`);
+        }
+        const info = cleanCardInfo(card, a.statement_day, a.due_day, Number(a.remind_days_before) > 0 ? a.remind_days_before : undefined);
+        if (!info) return fail('Give the statement day and the due day as days of the month (1-31), and reminders 0-14 days ahead.');
+        setCardInfo(ctx.store, ctx.chatKey, card, info);
+        return ok(`Saved: ${card} statement closes on day ${info.statementDay}, payment due on day ${info.dueDay}; reminders start ${info.remindDays ?? 3} day(s) before.\n\n${report(ctx.store, ctx.chatKey, now, tz)}`);
       }
       case 'budget_set': {
         const amount = Math.max(0, Math.round(Number(a.amount) || 0));

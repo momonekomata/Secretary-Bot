@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Agent } from '../agent';
 import { Briefings } from '../briefings';
 import { runCommand } from '../commands';
-import { byMethod, cardBalances, findMethod, methodOf, sameCard } from '../money';
+import { byMethod, cardBalances, cardDueReminders, cleanCardInfo, findMethod, methodOf, sameCard, statementDates } from '../money';
 import { Store } from '../store';
 import { runTool } from '../tools';
 import { match, type Route } from '../webapp';
@@ -143,5 +143,85 @@ describe('credit cards', () => {
     expect(d.cards.map((c: { name: string }) => c.name)).toEqual(['KTC x1234', 'UOB x5678']);
     await call('PUT', `/money/${cafe.id}`, { category: 'groceries' }); // the category alone still works
     expect(store.money(chat).find((x) => x.id === cafe.id)).toMatchObject({ category: 'groceries', method: 'card' });
+  });
+});
+
+describe('statement and due days', () => {
+  it('works out which statement a day is on and when it is due, across month ends and years', () => {
+    const ktc = { statementDay: 5, dueDay: 25 };
+    expect(statementDates(ktc, '2026-11-07')).toEqual({ opened: '2026-10-06', closed: '2026-11-05', due: '2026-11-25' });
+    // The statement day itself is still on the open statement.
+    expect(statementDates(ktc, '2026-11-05')).toEqual({ opened: '2026-09-06', closed: '2026-10-05', due: '2026-10-25' });
+    // Due early the next month.
+    expect(statementDates({ statementDay: 25, dueDay: 10 }, '2026-11-07')).toEqual({ opened: '2026-09-26', closed: '2026-10-25', due: '2026-11-10' });
+    // The 31st in February is the 28th; January wraps to December.
+    expect(statementDates({ statementDay: 31, dueDay: 20 }, '2026-03-05')).toEqual({ opened: '2026-02-01', closed: '2026-02-28', due: '2026-03-20' });
+    expect(statementDates(ktc, '2026-01-03')).toEqual({ opened: '2025-11-06', closed: '2025-12-05', due: '2025-12-25' });
+    expect(cleanCardInfo('KTC x1234', 5, 25, 3)).toEqual({ name: 'KTC x1234', statementDay: 5, dueDay: 25 });
+    expect(cleanCardInfo('KTC x1234', 5, 25, 5)).toEqual({ name: 'KTC x1234', statementDay: 5, dueDay: 25, remindDays: 5 });
+    expect(cleanCardInfo('KTC', 0, 25)).toBeNull();
+    expect(cleanCardInfo('KTC', 5, 32)).toBeNull();
+    expect(cleanCardInfo('', 5, 25)).toBeNull();
+  });
+
+  it('reminds before the due date until a payment is logged, and checks the payment against the statement', async () => {
+    const { store, log, tool } = setup();
+    // Statement closes on the 25th, due on the 10th: on 7 Nov the statement to 25 Oct is due 10 Nov, 3 days away.
+    expect((await tool('card_dates_set', { card: 'KTC VISA ****1234', statement_day: 25, due_day: 10, remind_days_before: 0, remove: false })).content).toContain(
+      'statement closes on day 25, payment due on day 10; reminders start 3 day(s) before',
+    );
+    await log([
+      { date: '2026-10-20', amount: 1000, category: 'shopping', payee: 'Shop A', paid_with: 'card', card: 'KTC x1234' },
+      { date: '2026-10-25', amount: 200, category: 'food', payee: 'Cafe', paid_with: 'card', card: 'KTC x1234' },
+      { date: '2026-11-01', amount: 300, category: 'food', payee: 'Noodles', paid_with: 'card', card: 'KTC x1234' },
+    ]);
+    const [card] = cardBalances(store.money(chat), store.budget(chat).cards, '2026-11-07');
+    expect(card.bill).toEqual({ opened: '2026-09-26', closed: '2026-10-25', due: '2026-11-10', amount: 1200, count: 2, paid: 0, next: 300, nextCount: 1 });
+    expect(cardDueReminders(store, chat, NOW, 'Asia/Bangkok')).toEqual([
+      '💳 The KTC VISA ****1234 bill is due in 3 day(s), on 10 Nov. Purchases logged on the statement to 25 Oct: ฿1,200 (2). Tell me when you\'ve paid it ("paid the KTC VISA ****1234 bill").',
+    ]);
+    // Too early: nothing. Overdue: a warning for a week.
+    expect(cardDueReminders(store, chat, new Date('2026-11-05T10:00:00Z'), 'Asia/Bangkok')).toEqual([]);
+    expect(cardDueReminders(store, chat, new Date('2026-11-12T10:00:00Z'), 'Asia/Bangkok')[0]).toMatch(/^⚠️ The KTC VISA \*{4}1234 bill was due on 10 Nov: no payment logged yet\./);
+    const report = (await tool('money_report', { period: 'this', from: '', to: '', category: '', list_transactions: false })).content;
+    expect(report).toContain('💳 KTC VISA ****1234: statement to 25 Oct ฿1,200 (2), due 10 Nov: due in 3 day(s). Next statement so far ฿300.');
+    // Paying: checked against the statement (the purchase after it closed isn't counted), and the reminders stop.
+    const r = await log([{ amount: 1200, category: 'card_payment', payee: 'KTC', account: 'ttb x123-4', card: 'KTC x1234' }]);
+    expect(r.content).toContain('KTC VISA ****1234 statement 2026-09-26 to 2026-10-25 (due 2026-11-10): purchases logged ฿1,200 (2). Paid ฿1,200. It matches.');
+    expect(cardDueReminders(store, chat, NOW, 'Asia/Bangkok')).toEqual([]);
+    expect((await tool('money_report', { period: 'this', from: '', to: '', category: '', list_transactions: false })).content).toContain('due 10 Nov: paid ฿1,200 ✅');
+    // A partial payment says what's left.
+    const part = await log([{ date: '2026-11-07', time: '20:00', amount: 50, category: 'card_payment', payee: 'KTC', card: 'KTC 1234' }]);
+    expect(part.content).toContain('Paid ฿1,250 including ฿1,200 paid earlier. ฿50 more than logged');
+    expect((await tool('card_dates_set', { card: 'KTC x1234', statement_day: 0, due_day: 0, remind_days_before: 0, remove: true })).content).toContain('Forgot');
+    expect(store.budget(chat).cards).toBeUndefined();
+  });
+
+  it('can be set with /budget card and in the app, and goes out with the evening money check', async () => {
+    const { store, log } = setup();
+    const cfg = testConfig();
+    const agent = new Agent(cfg, store, { gemini: echoProvider('ok').provider }, null, () => NOW);
+    const briefings = new Briefings(cfg, store, agent, () => NOW);
+    const ctx = { chatKey: chat, userId: '1', agent, store, cfg, briefings, status: async () => '', now: () => NOW };
+    expect((await runCommand('/budget card UOB x5678 statement 20 due 8 remind 2', ctx))!.text).toContain("✅ UOB x5678: statement closes on day 20, payment due on day 8. I'll remind you 2 day(s) before");
+    expect((await runCommand('/budget card UOB x5678 statement 40 due 8', ctx))!.text).toContain('Usage: /budget card');
+    await log([{ date: '2026-10-30', amount: 900, category: 'travel', payee: 'Airline', paid_with: 'card', card: 'UOB 5678' }]);
+    expect((await runCommand('/budget cards', ctx))!.text).toContain('• UOB x5678: statement to 20 Oct ฿0 (0), due 8 Nov: due in 1 day(s). Next statement so far ฿900.');
+    expect(await briefings.moneyCheck(chat, false)).toBeNull(); // nothing on the statement that's due: no reminder
+    await runCommand('/budget card UOB x5678 statement 31 due 8', ctx);
+    expect(await briefings.moneyCheck(chat, false)).toContain('💳 The UOB x5678 bill is due in 1 day(s), on 8 Nov. Purchases logged on the statement to 31 Oct: ฿900 (1).');
+    expect((await runCommand('/budget card UOB off', ctx))!.text).toContain('Forgot');
+    expect(store.budget(chat).cards).toBeUndefined();
+
+    const routes = apiRoutes({ cfg: { timezone: 'Asia/Bangkok', wanikaniToken: '', weather: { defaultCity: 'Bangkok', aqiAlert: null } }, store, botName: () => 'Runa', now: () => NOW });
+    const run = (method: Route['method'], path: string, body: Record<string, unknown> = {}) =>
+      routes.find((r) => r.method === method && r.path === path)!.run({ user: { userId: '1', chatKey: chat }, params: {}, body, query: new URLSearchParams() });
+    await expect(async () => run('PUT', '/cards', { name: 'UOB x5678', statementDay: 0, dueDay: 8 })).rejects.toThrow('Days of the month');
+    await run('PUT', '/cards', { name: 'UOB x5678', statementDay: 31, dueDay: 8, remindDays: 3 });
+    const d = (await run('GET', '/money')).json as { today: string; cards: { name: string; info: object; bill: { amount: number; due: string } }[] };
+    expect(d.today).toBe('2026-11-07');
+    expect(d.cards[0]).toMatchObject({ name: 'UOB x5678', info: { statementDay: 31, dueDay: 8 }, bill: { amount: 900, due: '2026-11-08' } });
+    await run('PUT', '/cards', { name: 'UOB 5678', statementDay: null });
+    expect(store.budget(chat).cards).toBeUndefined();
   });
 });

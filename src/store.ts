@@ -106,6 +106,8 @@ export interface Budget {
   categories?: Record<string, number>;
   /** Day the budget month starts (e.g. 25 for payday). Default 1. */
   startDay?: number;
+  /** Credit cards' statement and due days (days of the month), and how many days ahead to remind (default 3). */
+  cards?: { name: string; statementDay: number; dueDay: number; remindDays?: number }[];
 }
 
 /** A food in the user's own database (by barcode, from a nutrition label, or corrected by the user). */

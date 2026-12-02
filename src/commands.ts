@@ -24,7 +24,7 @@ import type { WebApp } from './webapp';
 import { dueLessons, findLessons, formatLessons, quizPrompt, today as lessonDay } from './lessons';
 import { UserFacingError } from './documents';
 import { foodLine } from './fooddb';
-import { baht, budgetAlerts, cardBalances, CATEGORY_KEYS, findCategory, findMethod, report, scanEmail, scanSummary, txnLine } from './money';
+import { baht, billLine, budgetAlerts, cardBalances, cleanCardInfo, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, report, scanEmail, scanSummary, txnLine } from './money';
 import { formatReport, healthImport, importFromDrive } from './samsungexport';
 import type { LimitScope, Store } from './store';
 import { geocode } from './weather';
@@ -570,6 +570,10 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
             '/budget paid 12 card KTC x1234 · /budget paid 12 cash (or bank, wallet): how it was paid · /budget cards: what is on each credit card',
             '/budget paid 12 card KTC x1234 · /budget paid 12 cash (หรือ bank, wallet): จ่ายด้วยอะไร · /budget cards: ยอดในบัตรเครดิตแต่ละใบ',
           ),
+          t(
+            '/budget card KTC x1234 statement 5 due 25 [remind 3]: a card\'s statement and due days, for bill reminders · /budget card KTC x1234 off',
+            '/budget card KTC x1234 statement 5 due 25 [remind 3]: วันตัดรอบและวันครบกำหนดของบัตร เพื่อเตือนจ่ายบิล · /budget card KTC x1234 off',
+          ),
           hasGmail
             ? t(
                 '/budget scan: read receipts, card alerts, bills and salary from your email (/budget scan 90 for 90 days)',
@@ -627,14 +631,35 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
           const txn = old ? store.updateMoney(chatKey, id, old.category === 'card_payment' ? { card: card ?? old.card } : { method, card: card ?? (method === 'card' ? old.card : undefined) }) : null;
           return { text: txn ? `✅ ${txnLine(txn)}` : t(`No transaction #${rest[0] ?? ''}. See /budget list.`, `ไม่มีรายการ #${rest[0] ?? ''} ดูได้ที่ /budget list`) };
         }
+        if (word === 'card') {
+          // /budget card <name> statement <day> due <day> [remind <days>] · /budget card <name> off
+          const text = rest.join(' ');
+          const off = /^(.+?)\s+(off|remove|delete|ลบ)$/i.exec(text);
+          if (off) {
+            setCardInfo(store, chatKey, off[1], null);
+            return view(t(`✅ Forgot the statement and due days of ${off[1]}.`, `✅ ลบวันตัดรอบและวันครบกำหนดของ ${off[1]} แล้ว`));
+          }
+          const m = /^(.+?)\s+(?:statement|ตัดรอบ|cut-?off)\s+(\d{1,2})\s+(?:due|ครบกำหนด|จ่าย)\s+(\d{1,2})(?:\s+(?:remind|เตือน)\s+(\d{1,2}))?$/i.exec(text);
+          const info = m ? cleanCardInfo(m[1], m[2], m[3], m[4]) : null;
+          if (!info) return { text: t('Usage: /budget card KTC x1234 statement 5 due 25 (remind 3 days before: add "remind 3") · /budget card KTC x1234 off', 'วิธีใช้: /budget card KTC x1234 statement 5 due 25 (เตือนล่วงหน้า 3 วัน: เพิ่ม "remind 3") · /budget card KTC x1234 off') };
+          setCardInfo(store, chatKey, info.name, info);
+          const days = info.remindDays ?? 3;
+          return view(
+            t(
+              `✅ ${info.name}: statement closes on day ${info.statementDay}, payment due on day ${info.dueDay}. I'll remind you ${days} day(s) before each due date until you've paid.`,
+              `✅ ${info.name}: ตัดรอบวันที่ ${info.statementDay} ครบกำหนดวันที่ ${info.dueDay} จะเตือนล่วงหน้า ${days} วันก่อนครบกำหนดทุกเดือนจนกว่าจะจ่าย`,
+            ),
+          );
+        }
         if (word === 'cards') {
-          const cards = cardBalances(store.money(chatKey));
+          const today = localDay(now, tz);
+          const cards = cardBalances(store.money(chatKey), store.budget(chatKey).cards, today);
           if (!cards.length) return view(t('💳 No credit card purchases logged since the last bill payments.', '💳 ไม่มีรายการบัตรเครดิตตั้งแต่จ่ายบิลครั้งล่าสุด'));
           return view(
             [
-              t('💳 On your credit cards (purchases logged since the last bill payment):', '💳 ยอดในบัตรเครดิต (รายการตั้งแต่จ่ายบิลครั้งล่าสุด):'),
+              t('💳 Your credit cards:', '💳 บัตรเครดิตของคุณ:'),
               ...cards.map((c) =>
-                t(
+                c.bill ? `• ${billLine(c, today).replace(/^💳 /, '')}` : t(
                   `• ${c.name}: ${baht(c.spent)} since ${c.since} (${c.count})${c.lastPayment ? `, last paid ${baht(c.lastPayment.amount)} on ${c.lastPayment.day}` : ''}`,
                   `• ${c.name}: ${baht(c.spent)} ตั้งแต่ ${c.since} (${c.count} รายการ)${c.lastPayment ? ` จ่ายล่าสุด ${baht(c.lastPayment.amount)} เมื่อ ${c.lastPayment.day}` : ''}`,
                 ),
