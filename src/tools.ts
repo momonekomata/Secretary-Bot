@@ -53,6 +53,8 @@ export interface ToolContext {
   botName?: string;
   /** Hermes Agent on the user's server (when HERMES_URL and HERMES_API_KEY are set). */
   hermes?: Hermes | null;
+  /** What the AI has cost (estimate), and with `bill` the Google Cloud bill. */
+  aiCost?: (bill: boolean) => Promise<string>;
 }
 
 const obj = (properties: Record<string, unknown>, required: string[] = Object.keys(properties)): ToolSpec['parameters'] => ({
@@ -391,6 +393,13 @@ const MONEY: ToolSpec[] = [
     parameters: obj({
       numbers: { type: 'array', items: { type: 'number' }, description: 'Every amount, one per row, in order: repeat an amount each time it appears.' },
     }),
+  },
+  {
+    name: 'ai_cost',
+    description:
+      'What you (the AI) have cost: your own estimate per day, month and model, and whether Gemini went through Vertex AI or the Gemini API key. ' +
+      'bill: true also reads the real Google Cloud bill (Vertex AI) from its BigQuery export, with credits used and left; it lags hours to a day. Quote the figures as given.',
+    parameters: obj({ bill: { type: 'boolean', description: 'Also read the real Google Cloud bill (slower).' } }),
   },
   {
     name: 'card_dates_set',
@@ -1123,6 +1132,8 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
           }),
         );
       }
+      case 'ai_cost':
+        return ctx.aiCost ? ok(await ctx.aiCost(a.bill === true)) : fail('Cost reports are not available here.');
       case 'sum_numbers': {
         const nums = (Array.isArray(a.numbers) ? a.numbers : []).map((n) => Number(String(n).replace(/,/g, '')));
         if (!nums.length || nums.some((n) => !Number.isFinite(n))) return fail('Give the amounts as a list of numbers.');

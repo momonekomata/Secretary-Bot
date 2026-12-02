@@ -128,6 +128,15 @@ export class Scheduler {
         { key: 'birthday', at: s.briefing || '08:00', run: () => this.broadcast(() => b.birthday()) },
         // Email is read once (into the first chat); every chat gets its own budget warnings.
         { key: 'money', at: s.money, run: () => this.broadcast((chat) => b.moneyCheck(chat, chat === this.cfg.notifyChats[0])) },
+        // Google Cloud credit running low (read from the bill's BigQuery export, when a credit amount is saved).
+        {
+          key: 'cloud-credit',
+          at: s.money,
+          run: async () => {
+            const w = await b.creditWarning();
+            if (w) await this.broadcast(async () => w);
+          },
+        },
       );
     }
     // Intermittent fasting: when the eating window opens and 30 minutes before it closes (read each tick, like the

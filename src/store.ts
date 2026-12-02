@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { Receipts } from './receipts';
+import type { CloudBillSettings } from './cloudbill';
 import type { PdfSecrets } from './pdfunlock';
 import { join } from 'node:path';
 import type { Effort } from './config';
@@ -169,6 +170,8 @@ export interface City {
 export interface Settings {
   /** Birth date and passwords for locked PDFs (bank statements), and which way opened each bank's files. Never exported. */
   pdfSecrets?: PdfSecrets;
+  /** Reading the Google Cloud bill from its BigQuery export (cloudbill.ts). */
+  cloudBill?: CloudBillSettings;
   model?: string;
   effort?: Effort;
   translateTo?: string;
@@ -229,6 +232,8 @@ export interface UsageRow {
   cacheWrite: number;
   webSearches: number;
   cost: number;
+  /** Gemini only: through Vertex AI or the Gemini API key (rows from before this was recorded have none). */
+  via?: 'vertex' | 'key';
 }
 
 /** A Hermes task that was running when the store was last saved, so a restart can keep waiting for it. */

@@ -38,8 +38,12 @@ function aiCard(d) {
 function costCard(d) {
   const total = d.usage.days.reduce((n, x) => n + x.cost, 0);
   const kinds = d.usage.byKind.map((k) => `<li><span class="grow">${esc(k.kind)}</span><span class="time">${num(k.count)}×</span><span class="time">$${k.cost.toFixed(2)}</span></li>`).join('');
+  const r = d.usage.routes;
   return `<section class="card"><h2>💸 ${esc(T('costs30'))}</h2><div class="value">$${total.toFixed(2)} <small>${esc(T('last30'))}</small></div>
-    <div id="cost-chart" style="margin-top:8px"></div>${kinds ? `<ul class="list small">${kinds}</ul>` : ''}</section>`;
+    <div id="cost-chart" style="margin-top:8px"></div>${kinds ? `<ul class="list small">${kinds}</ul>` : ''}
+    ${r ? `<p class="small muted" style="margin:8px 0 0">${esc(T('geminiRoutes', { v: `$${r.vertex.toFixed(2)}`, k: `$${r.key.toFixed(2)}` }))}</p>` : ''}
+    ${d.usage.bill ? `<button class="btn ghost" type="button" id="bill" style="margin-top:10px">🧾 ${esc(T('cloudBill'))}</button><pre class="status" id="bill-out"></pre>` : ''}
+    <p class="small muted" style="margin:8px 0 0">${esc(T('costsEstimate'))}</p></section>`;
 }
 
 function newsCard(d) {
@@ -164,6 +168,17 @@ export async function render(el) {
     } catch (err) {
       toast(err.message);
     }
+  });
+  on('#bill', 'click', async (e) => {
+    const out = el.querySelector('#bill-out');
+    e.target.disabled = true;
+    out.textContent = '…';
+    try {
+      out.textContent = (await api('/bill')).text;
+    } catch (err) {
+      out.textContent = err.message;
+    }
+    e.target.disabled = false;
   });
   on('#status', 'click', async (e) => {
     e.target.disabled = true;

@@ -178,7 +178,7 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | `/settings` | Buttons for AI model, thinking effort and voice translation |
 | `/model <id>` | Switch model directly, e.g. `/model claude-sonnet-5-5` |
 | `/effort low\|medium\|high` | How hard the AI thinks |
-| `/stats` | AI usage and cost (today, this week, this month) |
+| `/stats` | AI usage and cost (today, this week, this month); `/stats bill` the real Google Cloud bill, `/stats bill credit <amount> <YYYY-MM-DD>` the credit you got |
 | `/limit` | Daily spending limits in USD, with buttons; `/limit gemini 3`, `/limit claude warn 1`, `/limit all 5`, `/limit gemini off`, `/limit reset` |
 | `/cleanup` | Archive old usage logs now (also runs every night) |
 | `/export` | Download all your data as a .zip |
@@ -637,6 +637,16 @@ Switch with `/settings` (buttons) or `/model <id>`:
 
 - **Thinking effort:** `/effort low|medium|high`. Higher effort gives better answers to hard questions but is slower and costs more.
 - **Costs:** `/stats` shows usage and cost. Voice transcription and spoken replies always use Gemini.
+  - The amounts are her own estimates from list prices. With Vertex AI set up, `/stats` also splits Gemini into calls through
+    Vertex AI (on the Google Cloud bill) and calls that fell back to the Gemini API key.
+  - **The real bill:** `/stats bill` (or ask her "how much did you cost on Google Cloud?") reads what Google charged from the
+    bill's BigQuery export (SETUP-GUIDE Part 6, Step 4): this month and last month for the bot's project, by service and by
+    day, credits, what's left to pay, and her own estimate next to it. Google adds charges hours to a day late, so today
+    is only in the estimate.
+  - **Credit:** `/stats bill credit 10000 2026-09-01` tells her the trial or promotional credit you got and when (in the bill's
+    currency). She then shows what's left and warns you once at 80% and once at 95% used, at the evening money check.
+    `/stats bill credit off` forgets it.
+  - In the app: **Settings → AI costs** shows the Vertex AI / API key split and a **Real Google Cloud bill** button.
 - **Daily limits (USD).** A warning adds a one-time note to a reply; a cap pauses that AI until midnight.
   - Change them in chat with **`/limit`**. It shows today's spend and the limits, with buttons for common caps:
     - `/limit gemini 3`: cap Gemini at $3 a day

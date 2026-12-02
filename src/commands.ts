@@ -27,6 +27,7 @@ import { accountLine, accountsLine, accountStatuses, cleanAccountName, findAccou
 import { FILE_ASK, UserFacingError } from './documents';
 import { foodLine } from './fooddb';
 import { cleanLoan, findLoan, loanLine, loanStatus, setLoan } from './loans';
+import { NO_VERTEX, cleanTable } from './cloudbill';
 import { baht, billLine, budgetAlerts, cardBalances, cleanCardInfo, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, report, scanEmail, scanSummary, txnLine } from './money';
 import { formatReport, healthImport, importFromDrive } from './samsungexport';
 import type { LimitScope, Store } from './store';
@@ -124,7 +125,7 @@ export interface CommandContext {
 }
 
 /** Commands that call an AI or an outside API: channels show "typing…" while they run. */
-export const SLOW_COMMANDS = new Set(['/review', '/health', '/healthimport', '/kanji', '/word', '/forecast', '/roleplay', '/news', '/brief', '/weather', '/weekend', '/status', '/calendar', '/inbox', '/mail', '/drive', '/gtask', '/gdone', '/setcity', '/places', '/say', '/budget', '/money', '/voices', '/voicestyle', '/style', '/healthconnect', '/draw', '/picture', '/quiz', '/hermes', '/pdfpass']);
+export const SLOW_COMMANDS = new Set(['/review', '/health', '/healthimport', '/kanji', '/word', '/forecast', '/roleplay', '/news', '/brief', '/weather', '/weekend', '/status', '/calendar', '/inbox', '/mail', '/drive', '/gtask', '/gdone', '/setcity', '/places', '/say', '/budget', '/money', '/voices', '/voicestyle', '/style', '/healthconnect', '/draw', '/picture', '/quiz', '/hermes', '/pdfpass', '/stats']);
 
 /** The /help text, in the current language. */
 export function helpText(): string {
@@ -157,8 +158,8 @@ export function helpText(): string {
     t('🛠️ Server: /hermes <task> hands a job to Hermes, the agent on your server (commands, Docker, code); ask me and I prepare one for you to send', '🛠️ เซิร์ฟเวอร์: /hermes <งาน> ส่งงานให้ Hermes เอเจนต์บนเซิร์ฟเวอร์ของคุณ (คำสั่ง Docker โค้ด) หรือขอฉัน แล้วฉันจะเตรียมงานให้กดส่ง'),
     t('💾 Your data: /export (food, weight, health history, memories and settings as a .zip)', '💾 ข้อมูลของคุณ: /export (อาหาร น้ำหนัก ประวัติสุขภาพ ความจำ และการตั้งค่า เป็นไฟล์ .zip)'),
     t(
-      '⚙️ Settings: /settings (AI model, thinking effort, voice translation), /limit (daily spending caps in USD), /stats, /status, /cleanup',
-      '⚙️ ตั้งค่า: /settings (โมเดล AI ความพยายามในการคิด การแปลเสียง), /limit (วงเงินค่า AI ต่อวัน หน่วย USD), /stats, /status, /cleanup',
+      '⚙️ Settings: /settings (AI model, thinking effort, voice translation), /limit (daily spending caps in USD), /stats (bill: the real Google Cloud bill), /status, /cleanup',
+      '⚙️ ตั้งค่า: /settings (โมเดล AI ความพยายามในการคิด การแปลเสียง), /limit (วงเงินค่า AI ต่อวัน หน่วย USD), /stats (bill: บิล Google Cloud จริง), /status, /cleanup',
     ),
     t('💬 Chat: /reset (forget this conversation, keep memories), /id', '💬 แชท: /reset (ลืมบทสนทนานี้ แต่ยังจำความจำที่บันทึกไว้), /id'),
     '',
@@ -1297,8 +1298,36 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
       }
 
       // --- usage ---
-      case '/stats':
-        return { text: usageStats(store.usage(), cfg.timezone, now) };
+      case '/stats': {
+        const [sub, ...rest] = arg.split(/\s+/).filter(Boolean);
+        if (sub?.toLowerCase() !== 'bill') return { text: usageStats(store.usage(), cfg.timezone, now) };
+        const bill = ctx.agent.cloudBill;
+        if (!bill) return { text: NO_VERTEX() };
+        const what = rest[0]?.toLowerCase();
+        if (what === 'table') {
+          if (!rest[1] || rest[1].toLowerCase() === 'auto') {
+            bill.save({ table: undefined });
+            return { text: t('🧾 OK: I\'ll look for the billing export in the Vertex AI project myself.', '🧾 ได้เลย: ฉันจะหาการส่งออกบิลในโปรเจกต์ Vertex AI เอง') };
+          }
+          const table = cleanTable(rest[1]);
+          if (!table) return { text: t('🧾 Give the table as project.dataset.table, e.g. /stats bill table my-project.billing.gcp_billing_export_v1_0123AB_45CD67_89EF01', '🧾 ระบุตารางแบบ project.dataset.table เช่น /stats bill table my-project.billing.gcp_billing_export_v1_0123AB_45CD67_89EF01') };
+          bill.save({ table });
+          return { text: t(`🧾 Saved: I'll read the bill from ${table}.`, `🧾 บันทึกแล้ว: จะอ่านบิลจาก ${table}`) };
+        }
+        if (what === 'credit') {
+          if (rest[1]?.toLowerCase() === 'off') {
+            bill.save({ creditTotal: undefined, creditSince: undefined });
+            return { text: t('🧾 Forgot the credit amount.', '🧾 ลบจำนวนเครดิตแล้ว') };
+          }
+          const amount = Number(String(rest[1] ?? '').replace(/[,฿$]/g, ''));
+          const since = /^\d{4}-\d{2}-\d{2}$/.test(rest[2] ?? '') ? rest[2] : null;
+          if (!(amount > 0) || !since)
+            return { text: t('🧾 Tell me the credit and the day you got it, in the bill\'s currency: /stats bill credit 10000 2026-09-01 (or /stats bill credit off).', '🧾 บอกจำนวนเครดิตและวันที่ได้รับ เป็นสกุลเงินของบิล: /stats bill credit 10000 2026-09-01 (หรือ /stats bill credit off)') };
+          bill.save({ creditTotal: amount, creditSince: since });
+          return { text: t(`🧾 Saved: ${amount.toLocaleString('en-US')} credit from ${since}. I'll tell you what's left with /stats bill, and warn you at 80% and 95% used.`, `🧾 บันทึกแล้ว: เครดิต ${amount.toLocaleString('en-US')} ตั้งแต่ ${since} ดูยอดคงเหลือได้ที่ /stats bill และจะเตือนเมื่อใช้ไป 80% และ 95%`) };
+        }
+        return { text: await bill.report(now, cfg.timezone, store.usage()) };
+      }
       case '/cleanup': {
         const backup = archiveUsage(store, cfg.dataDir, cfg.billing.retentionDays, now);
         if (!backup) return { text: t(`🧹 Nothing to clean up: no usage logs older than ${cfg.billing.retentionDays} days.`, `🧹 ไม่มีอะไรต้องเก็บกวาด: ไม่มีบันทึกการใช้งานที่เก่ากว่า ${cfg.billing.retentionDays} วัน`) };

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
 import { langFromPreferences, t, useLanguage } from './i18n';
 import { GoogleGenAI } from '@google/genai';
@@ -9,6 +10,7 @@ import { Google } from './google';
 import { anthropicCreate, ClaudeProvider } from './llm/claude';
 import { GeminiProvider, type GenerateContent, geminiVoiceGenerate } from './llm/gemini';
 import { VertexGemini, vertexSetup } from './llm/vertex';
+import { CloudBill, bqRequester } from './cloudbill';
 import { Line, verifyLineSignature } from './line';
 import { hasFfmpeg } from './audio';
 import { FileHost } from './files';
@@ -64,6 +66,16 @@ try {
 
 const maps = config.mapsKey ? new Maps(config.mapsKey) : null;
 const agent = new Agent(config, store, providers, google, () => new Date(), maps);
+// The real Google Cloud bill (BigQuery billing export), read with the same key as Vertex AI.
+if (vertex) {
+  let keyEmail: string | undefined;
+  try {
+    keyEmail = String(JSON.parse(readFileSync(vertex.setup.keyFile, 'utf8')).client_email ?? '') || undefined;
+  } catch {
+    keyEmail = undefined;
+  }
+  agent.cloudBill = new CloudBill(store, vertex.setup.project, bqRequester(vertex.setup.keyFile), keyEmail);
+}
 const briefings = new Briefings(config, store, agent);
 const reviews = new Reviews(config, store);
 const japanese = new JapaneseDaily(config, store, agent, undefined, undefined, reviews);
@@ -275,6 +287,7 @@ const webapp: WebApp = new WebApp({
       agent,
       pictures,
       status,
+      bill: agent.cloudBill ? () => agent.cloudBill!.report(new Date(), config.timezone, store.usage()) : undefined,
       exportZip: (chatKey) => buildExport(store, agent.health.db, chatKey, config.timezone, new Date()),
       sessions: { list: (user) => webapp.sessions(user), signOut: (user, id) => webapp.signOut(user, id) },
       chat: appChat,

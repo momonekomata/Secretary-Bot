@@ -27,6 +27,8 @@ export interface MoreDeps {
   agent: { spentToday(provider?: 'gemini' | 'claude'): number; limits(): Record<LimitScope, Limit> };
   pictures?: Pictures | null;
   status?: () => Promise<string>;
+  /** The real Google Cloud bill as text (when Gemini goes through Vertex AI). */
+  bill?: () => Promise<string>;
   exportZip?: (chatKey: string) => { name: string; data: Buffer };
   sessions?: { list(user: WebUser): unknown[]; signOut(user: WebUser, id: string): void };
   /** A chat turn with photos (see ApiDeps.chat). */
@@ -82,7 +84,9 @@ export function moreRoutes(deps: MoreDeps): Route[] {
     const rows = store.usage().filter((u) => localClock(new Date(u.ts), tz).day >= since);
     const byDay = new Map<string, number>();
     const byKind = new Map<string, { cost: number; count: number }>();
+    const route = { vertex: 0, key: 0 };
     for (const u of rows) {
+      if (u.via) route[u.via] += u.cost;
       const d = localClock(new Date(u.ts), tz).day;
       byDay.set(d, (byDay.get(d) ?? 0) + u.cost);
       const k = byKind.get(u.kind) ?? { cost: 0, count: 0 };
@@ -100,7 +104,7 @@ export function moreRoutes(deps: MoreDeps): Route[] {
       models: MODELS.map((m) => ({ id: m.id, label: m.label, note: m.note, available: m.provider === 'claude' ? !!deps.cfg.anthropicKey : !!deps.cfg.geminiKey })),
       efforts: EFFORTS,
       limits: (['all', 'gemini', 'claude'] as LimitScope[]).map((scope) => ({ scope, ...limits[scope], spent: Math.round(deps.agent.spentToday(scope === 'all' ? undefined : scope) * 10000) / 10000 })),
-      usage: { days, byKind: [...byKind].map(([kind, v]) => ({ kind, cost: Math.round(v.cost * 10000) / 10000, count: v.count })).sort((a, b) => b.cost - a.cost) },
+      usage: { routes: route.vertex ? { vertex: Math.round(route.vertex * 10000) / 10000, key: Math.round(route.key * 10000) / 10000 } : null, bill: !!deps.bill, days, byKind: [...byKind].map(([kind, v]) => ({ kind, cost: Math.round(v.cost * 10000) / 10000, count: v.count })).sort((a, b) => b.cost - a.cost) },
       topics: s.newsTopics ?? deps.cfg.news.defaultTopics,
       city: s.city ? `${s.city.name}${s.city.country ? `, ${s.city.country}` : ''}` : null,
       quizTime: s.quizTime ?? null,
@@ -439,6 +443,14 @@ export function moreRoutes(deps: MoreDeps): Route[] {
         if (!city) throw new HttpError(404, `Couldn't find "${name}"`);
         store.updateSettings({ city });
         return { json: { city: `${city.name}${city.country ? `, ${city.country}` : ''}` } };
+      },
+    },
+    {
+      method: 'GET',
+      path: '/bill',
+      run: async () => {
+        if (!deps.bill) throw new HttpError(404, t('Gemini is not going through Vertex AI, so there is no Google Cloud bill.', 'Gemini ไม่ได้ใช้ผ่าน Vertex AI เลยไม่มีบิล Google Cloud'));
+        return { json: { text: await deps.bill() } };
       },
     },
     {
