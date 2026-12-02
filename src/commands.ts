@@ -24,6 +24,7 @@ import type { WebApp } from './webapp';
 import { dueLessons, findLessons, formatLessons, quizPrompt, today as lessonDay } from './lessons';
 import { UserFacingError } from './documents';
 import { foodLine } from './fooddb';
+import { cleanLoan, findLoan, loanLine, loanStatus, setLoan } from './loans';
 import { baht, billLine, budgetAlerts, cardBalances, cleanCardInfo, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, report, scanEmail, scanSummary, txnLine } from './money';
 import { formatReport, healthImport, importFromDrive } from './samsungexport';
 import type { LimitScope, Store } from './store';
@@ -574,6 +575,10 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
             '/budget card KTC x1234 statement 5 due 25 [remind 3]: a card\'s statement and due days, for bill reminders · /budget card KTC x1234 off',
             '/budget card KTC x1234 statement 5 due 25 [remind 3]: วันตัดรอบและวันครบกำหนดของบัตร เพื่อเตือนจ่ายบิล · /budget card KTC x1234 off',
           ),
+          t(
+            '/budget loan Car loan 12500 due 15 [owed 380000] [until 2029-06] [remind 3]: a loan, for instalment reminders · /budget loans · /budget loan Car loan off',
+            '/budget loan ผ่อนรถ 12500 due 15 [owed 380000] [until 2029-06] [remind 3]: เงินกู้ เพื่อเตือนค่างวด · /budget loans · /budget loan ผ่อนรถ off',
+          ),
           hasGmail
             ? t(
                 '/budget scan: read receipts, card alerts, bills and salary from your email (/budget scan 90 for 90 days)',
@@ -650,6 +655,31 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
               `✅ ${info.name}: ตัดรอบวันที่ ${info.statementDay} ครบกำหนดวันที่ ${info.dueDay} จะเตือนล่วงหน้า ${days} วันก่อนครบกำหนดทุกเดือนจนกว่าจะจ่าย`,
             ),
           );
+        }
+        if (word === 'loan') {
+          // /budget loan <name> <instalment> due <day> [owed <amount>] [until YYYY-MM] [remind <days>] · /budget loan <name> off
+          const text = rest.join(' ');
+          const loans = store.budget(chatKey).loans;
+          const off = /^(.+?)\s+(off|remove|delete|ลบ)$/i.exec(text);
+          if (off) {
+            const old = findLoan(loans, off[1]);
+            if (!old) return { text: t(`No saved loan "${off[1]}". See /budget loans.`, `ไม่มีเงินกู้ "${off[1]}" ดูได้ที่ /budget loans`) };
+            setLoan(store, chatKey, old.name, null);
+            return view(t(`✅ Forgot the ${old.name} loan (its payments stay in the log).`, `✅ ลบเงินกู้ ${old.name} แล้ว (รายการจ่ายยังอยู่)`));
+          }
+          const m = /^(.+?)\s+([\d,.]+)\s+(?:due|ครบกำหนด|วันที่)\s+(\d{1,2})(?:\s+(?:owed|left|คงเหลือ)\s+([\d,.]+))?(?:\s+(?:until|ถึง)\s+(\d{4}-\d{2}))?(?:\s+(?:remind|เตือน)\s+(\d{1,2}))?$/i.exec(text);
+          const old = m ? findLoan(loans, m[1]) : undefined;
+          const loan = m ? cleanLoan({ name: old?.name ?? m[1], payment: m[2], dueDay: m[3], balance: m[4], end: m[5], remindDays: m[6] }, old, now) : null;
+          if (!loan) return { text: t('Usage: /budget loan Car loan 12500 due 15 (add "owed 380000" for the amount still owed, "until 2029-06" for the last month, "remind 5" to be reminded 5 days ahead) · /budget loan Car loan off', 'วิธีใช้: /budget loan ผ่อนรถ 12500 due 15 (เพิ่ม "owed 380000" ยอดคงเหลือ, "until 2029-06" เดือนสุดท้าย, "remind 5" เตือนล่วงหน้า 5 วัน) · /budget loan ผ่อนรถ off') };
+          setLoan(store, chatKey, loan.name, loan);
+          const today = localDay(now, tz);
+          return view(`✅ ${loanLine(loanStatus(store.money(chatKey), loan, today), today)}\n${t(`I'll remind you ${loan.remindDays ?? 3} day(s) before each due date until a payment for it is logged.`, `จะเตือนล่วงหน้า ${loan.remindDays ?? 3} วันก่อนครบกำหนดทุกเดือน จนกว่าจะมีการจ่ายที่บันทึกไว้`)}`);
+        }
+        if (word === 'loans') {
+          const today = localDay(now, tz);
+          const loans = store.budget(chatKey).loans ?? [];
+          if (!loans.length) return view(t('🏛️ No loans saved. Add one: /budget loan Car loan 12500 due 15 owed 380000', '🏛️ ยังไม่มีเงินกู้ที่บันทึกไว้ เพิ่มได้: /budget loan ผ่อนรถ 12500 due 15 owed 380000'));
+          return view([t('🏛️ Your loans:', '🏛️ เงินกู้ของคุณ:'), ...loans.map((l) => `• ${loanLine(loanStatus(store.money(chatKey), l, today), today).replace(/^🏛️ /, '')}`)].join('\n'));
         }
         if (word === 'cards') {
           const today = localDay(now, tz);

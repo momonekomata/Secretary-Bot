@@ -115,6 +115,7 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | `/budget edit 12 food` | Change a transaction's category |
 | `/budget paid 12 card KTC x1234` | How it was paid: `card` (and which card), `bank`, `wallet` or `cash` |
 | `/budget cards` | What's on each credit card since its last bill payment |
+| `/budget loan Car loan 12500 due 15 owed 380000 until 2029-06` | Save a loan for instalment reminders (`owed`, `until` and `remind 5` are optional); `/budget loans` lists them, `/budget loan Car loan off` forgets one |
 | `/budget card KTC x1234 statement 5 due 25` | A card's statement and due days, for bill reminders (`remind 5` to start 5 days before; `/budget card KTC off` forgets them) |
 | `/budget remove 12` | Delete a transaction |
 | `/budget scan [days]` | Read receipts, card alerts, bills and salary from Gmail (default 30 days) |
@@ -301,6 +302,7 @@ Send `/brief` to get the morning briefing any time.
 | 🛒 groceries | 🛡️ insurance | 💰 income | 🔁 own (between your own accounts) |
 | ⛽ transport (fuel, taxi, BTS) | 👪 family (family, gifts, merit) | ↩️ refund | 💳 card_payment (paying the credit card bill) |
 | 🛍️ shopping | 🧾 fees (fees, tax, interest) | | |
+| 🏛️ loan (car, house, personal loan instalments) | | | |
 | 💡 bills (utilities, phone, internet) | ↔️ transfer (to people) | | |
 | 🔁 subscriptions | 📦 other | | |
 | 💊 health | | | |
@@ -342,6 +344,22 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
   - `/budget`, `/budget cards` and the app show each card's latest statement (amount, due date, paid or not) and what's
     on the next one so far.
   - A day past the end of the month counts as the last day (the 31st in February is the 28th or 29th).
+
+### 9.3b Loans
+- A loan instalment (car, house, personal loan) is **spending**, in 🏛️ loan: what the loan bought was never logged, so
+  the instalment is what counts. (A credit card bill is different: its purchases were already counted.)
+- **Save a loan** by telling Runa ("car loan with KBank, ฿12,500 on the 15th, ฿380,000 left, last payment June 2029"),
+  with `/budget loan Car loan 12500 due 15 owed 380000 until 2029-06`, or in the app (Money → Loans → ＋ Add a loan).
+  Only the instalment and due day are needed.
+- **Reminders** come with the evening money check, from 3 days before the due date (`remind 5` for 5 days), until a
+  payment for that loan is logged; after the due date, an overdue warning for up to a week. A payment made up to 20 days
+  early or 10 days late counts for that month.
+- **What's left:** with the amount owed, each payment logged for the loan lowers it. When the slip or statement shows
+  the interest part, Runa notes it and only the principal comes off; otherwise the whole payment does, and the estimate
+  of payments left doesn't count interest. With the last month, payments left are counted to it. Update the amount owed
+  any time from your statement ("the car loan is at ฿351,200 now").
+- `/budget`, `/budget loans` and the app show each loan's instalment, whether this month's is paid, due soon or overdue,
+  and what's left. In the app, a loan payment's menu says which loan it paid.
 
 ### 9.4 From your email
 - `/budget scan` (or `/budget scan 90`) reads Gmail for:
@@ -801,7 +819,8 @@ name, brand or barcode; 🗑 deletes).
 **Money**: a budget month (‹ › for earlier ones): spent against the budget, income, spending by day, by category
 (tap a category to see only its transactions) and each category's own budget. **On your credit cards** shows each card's latest
 statement and its due date (🗓️ sets the statement and due days), or what's on it since its last bill payment, and **How you paid** splits the spending into card, bank / QR, e-wallet, cash
-and not set (tap one to see its transactions). Change a transaction's category or how it was paid (picking a card asks
+and not set (tap one to see its transactions). **Loans** shows each loan's instalment, whether it's paid this month,
+and what's left (✏️ to change it, ＋ Add a loan for a new one). Change a transaction's category or how it was paid (picking a card asks
 which one) from its menus, or 🗑 delete it. **Scan email now** reads the last 14 days of receipts, card alerts and bills from Gmail.
 
 Every chart has a **Table** under it with the same numbers, and shows the value when you touch or focus a bar.

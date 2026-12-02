@@ -9,6 +9,7 @@ import { barcodeDigits } from './barcode';
 import { foodLine, lookupBarcode } from './fooddb';
 import { usdaLine, usdaSearch } from './nutrition';
 import { fetchThaiFcd, saveThaiFcd, thaiFcdRef } from './thaifcd';
+import { cleanLoan, findLoan, loanLine, loanPaymentNote, loanStatus, setLoan } from './loans';
 import { budgetAlerts, cardPaymentCheck, cleanCardInfo, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, report, scanEmail, scanSummary, txnLine } from './money';
 import { fetchNews, formatNews } from './news';
 import type { City, Store } from './store';
@@ -323,6 +324,8 @@ const MONEY: ToolSpec[] = [
           account: str('Paid from (or into): bank or wallet and the last digits, e.g. "ttb x123-4", or "".'),
           paid_with: oneOf(['card', 'bank', 'wallet', 'cash', ''], 'How it was paid: "card" credit card, "bank" transfer/QR/debit card, "wallet" e-wallet or prepaid card (TrueMoney, Starbucks card), "cash"; "" if you can\'t tell.'),
           card: str('The credit card: the one used for a purchase, or the one a card_payment paid off, e.g. "KTC x1234"; "" if none or unknown.'),
+          loan: str('For a loan instalment (category "loan"): the saved loan it paid (see loan_set), e.g. "Car loan"; else "".'),
+          interest: num('For a loan instalment: the interest part, when the slip or statement shows it; else 0.'),
           ref: str('Reference / transaction number from the slip, or "".'),
           note: str('A few words (what it was for), or "".'),
           discount: num('Part paid by a co-pay scheme or discount, e.g. the ไทยช่วยไทย 60/40 share; 0 if none.'),
@@ -341,6 +344,8 @@ const MONEY: ToolSpec[] = [
       amount: num('New amount, or 0 to keep.'),
       paid_with: str('How it was paid: card, bank, wallet or cash; or "".'),
       card: str('The credit card used (or paid off, for a card_payment), e.g. "KTC x1234"; or "".'),
+      loan: str('For a loan instalment: the saved loan it paid; or "".'),
+      interest: num('For a loan instalment: the interest part; 0 to keep.'),
     }),
   },
   { name: 'money_remove', description: 'Delete a logged transaction by number.', parameters: obj({ id: int('Transaction number.') }) },
@@ -366,6 +371,22 @@ const MONEY: ToolSpec[] = [
       due_day: int('Day of the month payment is due (1-31).'),
       remind_days_before: int('How many days before the due date to start reminding (0-14); 0 for the default of 3.'),
       remove: { type: 'boolean', description: 'Forget this card\'s dates instead.' },
+    }),
+  },
+  {
+    name: 'loan_set',
+    description:
+      'Save (or update) a loan paid in monthly instalments: car, house, personal. The user is then reminded a few days before each due date until the payment is logged, ' +
+      'and each payment logged for it lowers what is still owed. Give what the user said; to update one field, give the name and that field (others "" or 0 keep). remove: true forgets it.',
+    parameters: obj({
+      name: str('A short name, e.g. "Car loan" or "House".'),
+      lender: str('The bank or lender, or "".'),
+      payment: num('The monthly instalment in THB; 0 to keep.'),
+      due_day: int('Day of the month it is due (1-31); 0 to keep.'),
+      balance: num('The amount still owed today, if the user knows it; -1 if not said.'),
+      end: str('The last instalment month, YYYY-MM, or "".'),
+      remind_days_before: int('Days before the due date to start reminding (0-14); -1 to keep (default 3).'),
+      remove: { type: 'boolean', description: 'Forget this loan instead (its payments stay in the money log).' },
     }),
   },
   {
@@ -967,12 +988,13 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
           const r = logTxn(
             ctx.store,
             ctx.chatKey,
-            { date: str('date'), time: str('time'), amount, currency: str('currency'), category: str('category'), payee: str('payee'), account: str('account'), ref: str('ref'), note: str('note'), discount: Number(it.discount) || 0, source, paidWith: str('paid_with'), card: str('card') },
+            { date: str('date'), time: str('time'), amount, currency: str('currency'), category: str('category'), payee: str('payee'), account: str('account'), ref: str('ref'), note: str('note'), discount: Number(it.discount) || 0, source, paidWith: str('paid_with'), card: str('card'), loan: str('loan'), interest: Number(it.interest) || 0 },
             tz,
             now,
           );
           lines.push(`${r.duplicate ? 'Already logged' : 'Logged'} ${txnLine(r.txn)}`);
           if (r.duplicate) continue;
+          if (r.txn.category === 'loan') lines.push(loanPaymentNote(ctx.store, ctx.chatKey, r.txn, localDay(now, tz)));
           if (r.txn.category === 'card_payment') lines.push(cardPaymentCheck(ctx.store.money(ctx.chatKey), r.txn, ctx.store.budget(ctx.chatKey).cards));
           else if (flowOf(r.txn.category) === 'out' && !r.txn.currency && !methodOf(r.txn)) unknown.push(r.txn.id);
         }
@@ -996,8 +1018,11 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
           patch.card = s('card').slice(0, 60);
           if (!patch.method) patch.method = 'card';
         }
+        if (s('loan')) patch.loan = s('loan').slice(0, 60);
+        if (Number(a.interest) > 0) patch.interest = Math.round(Number(a.interest) * 100) / 100;
         const t = ctx.store.updateMoney(ctx.chatKey, Number(a.id), patch);
         if (!t) return fail(`No transaction #${a.id}.`);
+        if (t.category === 'loan' && (patch.loan || patch.interest)) return ok(`Updated ${txnLine(t)}\n${loanPaymentNote(ctx.store, ctx.chatKey, t, localDay(now, tz))}`);
         if (t.category === 'card_payment') {
           if (t.method) ctx.store.updateMoney(ctx.chatKey, t.id, { method: undefined });
           return ok(`Updated ${txnLine(t)}\n${cardPaymentCheck(ctx.store.money(ctx.chatKey), t, ctx.store.budget(ctx.chatKey).cards)}`);
@@ -1013,6 +1038,33 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         const range = period === 'range' && /^\d{4}-\d{2}-\d{2}$/.test(s('from')) && /^\d{4}-\d{2}-\d{2}$/.test(s('to'));
         const category = s('category') ? findCategory(s('category')) ?? undefined : undefined;
         return ok(report(ctx.store, ctx.chatKey, now, tz, { back: period === 'last' ? 1 : 0, ...(range ? { from: s('from'), to: s('to') } : {}), category, list: a.list_transactions === true }));
+      }
+      case 'loan_set': {
+        const name = s('name');
+        if (!name) return fail('Which loan?');
+        const loans = ctx.store.budget(ctx.chatKey).loans;
+        const old = findLoan(loans, name);
+        if (a.remove === true) {
+          if (!old) return fail(`No saved loan "${name}". Saved: ${loans?.map((l) => l.name).join(', ') || 'none'}.`);
+          setLoan(ctx.store, ctx.chatKey, old.name, null);
+          return ok(`Forgot the ${old.name} loan (its payments stay in the money log).`);
+        }
+        const loan = cleanLoan(
+          {
+            name: old?.name ?? name,
+            lender: s('lender'),
+            payment: Number(a.payment) > 0 ? a.payment : undefined,
+            dueDay: Number(a.due_day) > 0 ? a.due_day : undefined,
+            balance: Number(a.balance) >= 0 && a.balance !== undefined && a.balance !== null ? a.balance : undefined,
+            end: s('end'),
+            remindDays: Number(a.remind_days_before) >= 0 && a.remind_days_before !== undefined ? a.remind_days_before : undefined,
+          },
+          old,
+          now,
+        );
+        if (!loan) return fail(old ? 'Check the values: instalment in THB, due day 1-31, end as YYYY-MM, reminders 0-14 days.' : 'A new loan needs its monthly instalment and due day (1-31).');
+        setLoan(ctx.store, ctx.chatKey, loan.name, loan);
+        return ok(`Saved. ${loanLine(loanStatus(ctx.store.money(ctx.chatKey), loan, localDay(now, tz)), localDay(now, tz))}\nReminders start ${loan.remindDays ?? 3} day(s) before each due date, until a payment for it is logged.`);
       }
       case 'card_dates_set': {
         const card = s('card').slice(0, 60);

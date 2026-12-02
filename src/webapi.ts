@@ -6,6 +6,7 @@ import { cleanPresets, DEFAULT_GOAL_ML, DEFAULT_PRESETS, MAX_ML } from './water'
 import { bodyNumbers, totals as foodTotals } from './health';
 import { lang, t } from './i18n';
 import { dueLessons, quizPrompt } from './lessons';
+import { cleanLoan, findLoan, loanStatus, setLoan } from './loans';
 import { byMethod, cardBalances, cardOf, cleanCardInfo, setCardInfo, CATEGORY_KEYS, findMethod, flowOf, labelOf, methodLabel, methodOf, PAY_METHOD_KEYS, periodOf, totals as moneyTotals } from './money';
 import type { Pictures } from './pictures';
 import { DEFAULT_NAG_MINUTES, DEFAULT_STOP_AT, isDoneOn, markDone } from './reminders';
@@ -586,13 +587,15 @@ export function apiRoutes(deps: ApiDeps): Route[] {
               categories,
               // How it was paid, and (this month only) what's on each credit card since its last bill payment.
               methods: byMethod(inPeriod).map((m) => ({ key: m.method ?? 'unset', label: methodLabel(m.method), spent: Math.round(m.spent), cards: m.cards.map((c) => ({ name: c.name, spent: Math.round(c.spent) })) })),
+              loans: back === 0 ? (budget.loans ?? []).map((l) => { const s = loanStatus(all, l, today); return { name: l.name, lender: l.lender ?? null, payment: l.payment, dueDay: l.dueDay, end: l.end ?? null, remindDays: l.remindDays ?? 3, due: s.due, paid: s.paid, owed: s.owed, left: s.left, leftEstimated: s.leftEstimated, done: s.done }; }) : [],
+              loanNames: (budget.loans ?? []).map((l) => l.name),
               cards: back === 0 ? cardBalances(all, budget.cards, localClock(at, tz).day).map((c) => ({ ...c, spent: Math.round(c.spent) })) : [],
               daily,
               txns: inPeriod
                 .filter((x) => !cat || x.category === cat)
                 .filter((x) => !paid || (flowOf(x.category) === 'out' && !x.currency && (methodOf(x) ?? 'unset') === paid))
                 .sort((a, b) => b.ts.localeCompare(a.ts))
-                .map((x) => ({ id: x.id, day: x.day, ts: x.ts, amount: x.amount, currency: x.currency ?? null, category: x.category, label: labelOf(x.category), flow: flowOf(x.category), payee: x.payee, note: x.note ?? null, source: x.source, method: methodOf(x), card: x.category === 'card_payment' ? x.card ?? null : cardOf(x) })),
+                .map((x) => ({ id: x.id, day: x.day, ts: x.ts, amount: x.amount, currency: x.currency ?? null, category: x.category, label: labelOf(x.category), flow: flowOf(x.category), payee: x.payee, note: x.note ?? null, source: x.source, method: methodOf(x), card: x.category === 'card_payment' ? x.card ?? null : cardOf(x), loan: x.loan ?? null, interest: x.interest ?? null })),
               allCategories: CATEGORY_KEYS.map((k) => ({ key: k, label: labelOf(k) })),
               allMethods: PAY_METHOD_KEYS.map((k) => ({ key: k, label: methodLabel(k) })),
               unsetLabel: methodLabel(null),
@@ -619,6 +622,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
             if (method !== 'card') patch.card = undefined;
           }
           if (typeof body.card === 'string') patch.card = body.card.trim().slice(0, 60) || undefined;
+          if (typeof body.loan === 'string') patch.loan = body.loan.trim().slice(0, 60) || undefined;
           if (!Object.keys(patch).length) throw new HttpError(400, 'Nothing to change');
           if (!store.updateMoney(user.chatKey, Number(params.id), patch)) throw new HttpError(404, 'No such transaction');
           return { json: { ok: true } };
@@ -630,6 +634,24 @@ export function apiRoutes(deps: ApiDeps): Route[] {
         run: ({ user, params }) => {
           if (!store.removeMoney(user.chatKey, Number(params.id))) throw new HttpError(404, 'No such transaction');
           return { json: { ok: true } };
+        },
+      },
+      {
+        // Save or update a loan; payment null forgets it (its payments stay in the log).
+        method: 'PUT',
+        path: '/loans',
+        run: ({ user, body }) => {
+          const name = String(body.name ?? '').trim();
+          if (!name) throw new HttpError(400, 'Which loan?');
+          const old = findLoan(store.budget(user.chatKey).loans, name);
+          if (body.payment === null) {
+            if (old) setLoan(store, user.chatKey, old.name, null);
+            return { json: { ok: true } };
+          }
+          const loan = cleanLoan({ name: old?.name ?? name, lender: body.lender, payment: body.payment, dueDay: body.dueDay, balance: body.balance, end: body.end, remindDays: body.remindDays }, old, now());
+          if (!loan) throw new HttpError(400, 'Instalment in THB, due day 1-31, last month as YYYY-MM, reminders 0-14 days ahead');
+          setLoan(store, user.chatKey, loan.name, loan);
+          return { json: { ok: true, loan } };
         },
       },
       {

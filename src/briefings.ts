@@ -13,6 +13,7 @@ import { localClock } from './time';
 import { t } from './i18n';
 import { bodyNumbers } from './health';
 import { fastingNote, summarize } from './fasting';
+import { loanDueReminders } from './loans';
 import { briefingLine, budgetAlerts, cardDueReminders, scanEmail, scanSummary } from './money';
 import { formatDay as formatWatchDay } from './healthsync';
 import { resolveCity, wanikaniText } from './tools';
@@ -116,6 +117,7 @@ export class Briefings {
     parts.push(...budgetAlerts(this.store, chatKey, now, this.cfg.timezone));
     // Credit card bills coming due (until a payment for the card is logged).
     parts.push(...cardDueReminders(this.store, chatKey, now, this.cfg.timezone));
+    parts.push(...loanDueReminders(this.store, chatKey, now, this.cfg.timezone));
     return parts.length ? parts.join('\n\n') : null;
   }
 

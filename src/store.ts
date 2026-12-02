@@ -97,6 +97,9 @@ export interface Txn {
   method?: 'card' | 'bank' | 'cash' | 'wallet';
   /** The credit card: the one used for a purchase, or the one paid off by a card bill payment. */
   card?: string;
+  /** For a loan instalment: which saved loan it paid, and the interest part of it when known. */
+  loan?: string;
+  interest?: number;
 }
 
 export interface Budget {
@@ -108,6 +111,11 @@ export interface Budget {
   startDay?: number;
   /** Credit cards' statement and due days (days of the month), and how many days ahead to remind (default 3). */
   cards?: { name: string; statementDay: number; dueDay: number; remindDays?: number }[];
+  /**
+   * Loans paid in monthly instalments: the instalment, its due day, and optionally the lender, the amount still owed
+   * (as of balanceAt, an ISO instant: payments logged after it come off), the last month (YYYY-MM) and reminder days.
+   */
+  loans?: { name: string; payment: number; dueDay: number; lender?: string; balance?: number; balanceAt?: string; end?: string; remindDays?: number }[];
 }
 
 /** A food in the user's own database (by barcode, from a nutrition label, or corrected by the user). */
