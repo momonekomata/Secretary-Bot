@@ -92,6 +92,13 @@ export class Telegram implements Channel {
 
   /** Waits before each retry of a Bot API call that failed on the way (see request()). */
   retryMs = [2_000, 5_000, 15_000];
+  /**
+   * How long one Bot API call may take before it's given up (getUpdates gets its 50 s long poll on top). Without a
+   * limit, a connection the relay or network leaves hanging would stop polling for good: no error, no more messages.
+   */
+  timeoutMs = 60_000;
+  /** Telegram's long poll: getUpdates waits up to this long for a message before answering with none. */
+  pollSeconds = 50;
 
   /** Calls not worth retrying: the poll loop retries getUpdates itself, and a late typing ping or tap answer is useless. */
   private static readonly NO_RETRY = new Set(['getUpdates', 'sendChatAction', 'answerCallbackQuery']);
@@ -103,12 +110,13 @@ export class Telegram implements Channel {
    */
   private async request<T>(method: string, body: () => BodyInit, headers?: Record<string, string>): Promise<T> {
     const delays = Telegram.NO_RETRY.has(method) ? [] : this.retryMs;
+    const limit = this.timeoutMs + (method === 'getUpdates' ? this.pollSeconds * 1000 : 0);
     for (let attempt = 0; ; attempt++) {
       let error: Error;
       let retry = true;
       let wait = delays[attempt] ?? 0;
       try {
-        const res = await fetch(`${this.api}/${method}`, { method: 'POST', headers, body: body() });
+        const res = await fetch(`${this.api}/${method}`, { method: 'POST', headers, body: body(), signal: AbortSignal.timeout(limit) });
         const text = await res.text();
         let json: { ok: boolean; result: T; description?: string; parameters?: { retry_after?: number } } | null = null;
         try {
@@ -121,7 +129,8 @@ export class Telegram implements Channel {
         retry = !json || res.status === 429 || res.status >= 500;
         if (json?.parameters?.retry_after) wait = Math.max(wait, json.parameters.retry_after * 1000);
       } catch (e) {
-        error = e as Error; // network error: the call never got an answer
+        // A network error or the time limit: the call never got an answer.
+        error = (e as Error)?.name === 'TimeoutError' ? new Error(`Telegram ${method}: no answer within ${Math.round(limit / 1000)} s`) : (e as Error);
       }
       if (!retry || attempt >= delays.length) throw error;
       this.log(`Telegram ${method} failed (${error.message}), retrying in ${Math.round(wait / 1000)} s`);
@@ -249,7 +258,7 @@ export class Telegram implements Channel {
     let offset = 0;
     while (!this.stopped) {
       try {
-        const updates = await this.call<TgUpdate[]>('getUpdates', { offset, timeout: 50, allowed_updates: ['message', 'callback_query'] });
+        const updates = await this.call<TgUpdate[]>('getUpdates', { offset, timeout: this.pollSeconds, allowed_updates: ['message', 'callback_query'] });
         for (const u of updates) {
           offset = u.update_id + 1;
           void this.handleUpdate(u);
@@ -421,7 +430,7 @@ export class Telegram implements Channel {
 
   private async download(fileId: string): Promise<Buffer> {
     const file = await this.call<{ file_path: string }>('getFile', { file_id: fileId });
-    const res = await fetch(`${this.fileApi}/${file.file_path}`);
+    const res = await fetch(`${this.fileApi}/${file.file_path}`, { signal: AbortSignal.timeout(this.timeoutMs) });
     if (!res.ok) throw new Error(`Telegram file download ${res.status}`);
     return Buffer.from(await res.arrayBuffer());
   }

@@ -8,7 +8,7 @@ import { Channels, Secretary } from './channel';
 import { config } from './config';
 import { Google } from './google';
 import { anthropicCreate, ClaudeProvider } from './llm/claude';
-import { GeminiProvider, type GenerateContent, geminiVoiceGenerate } from './llm/gemini';
+import { GEMINI_TIMEOUT_MS, GEMINI_VOICE_TIMEOUT_MS, GeminiProvider, type GenerateContent, geminiVoiceGenerate, withTimeout } from './llm/gemini';
 import { VertexGemini, vertexSetup } from './llm/vertex';
 import { CloudBill, bqRequester } from './cloudbill';
 import { Line, verifyLineSignature } from './line';
@@ -38,7 +38,7 @@ const store = new Store(config.dataDir);
 useLanguage(() => langFromPreferences(store.settings().preferences));
 
 const gemini = config.geminiKey ? new GoogleGenAI({ apiKey: config.geminiKey }) : null;
-const studioGenerate: GenerateContent | null = gemini ? (p) => gemini.models.generateContent(p) : null;
+const studioGenerate: GenerateContent | null = gemini ? withTimeout((p) => gemini.models.generateContent(p), GEMINI_TIMEOUT_MS) : null;
 // Vertex AI (Google Cloud billing) when its key file is in data/; the Gemini API key backs it up.
 let vertex: VertexGemini | null = null;
 try {
@@ -194,8 +194,8 @@ async function status(): Promise<string> {
 }
 
 // Voice (speech and voice-note transcription) uses the v1beta API, which has the speech settings.
-const studioVoice = config.geminiKey ? geminiVoiceGenerate(config.geminiKey) : null;
-const voiceGenerate = vertex ? vertex.generate(studioVoice) : studioVoice;
+const studioVoice = config.geminiKey ? withTimeout(geminiVoiceGenerate(config.geminiKey), GEMINI_VOICE_TIMEOUT_MS) : null;
+const voiceGenerate = vertex ? vertex.generate(studioVoice, GEMINI_VOICE_TIMEOUT_MS) : studioVoice;
 // Pictures of the character: a Gemini image model on the v1beta API (Vertex when set up, like voice).
 const pictures = new Pictures({
   generate: voiceGenerate,

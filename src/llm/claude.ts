@@ -7,7 +7,8 @@ type CreateParams = Anthropic.Beta.MessageCreateParamsNonStreaming;
 /** The one SDK call the provider needs; injectable for tests. */
 export type CreateMessage = (params: CreateParams) => Promise<Message>;
 
-export function anthropicCreate(client: Anthropic = new Anthropic()): CreateMessage {
+/** One Claude call may take up to 150 s (the SDK's own default is 10 minutes, retried twice). */
+export function anthropicCreate(client: Anthropic = new Anthropic({ timeout: 150_000, maxRetries: 1 })): CreateMessage {
   return (params) => client.beta.messages.create(params);
 }
 

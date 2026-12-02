@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { GoogleGenAI } from '@google/genai';
 import type { Config } from '../config';
-import { markVertex, type GenerateContent } from './gemini';
+import { GEMINI_TIMEOUT_MS, markVertex, withTimeout, type GenerateContent } from './gemini';
 
 /**
  * Gemini through Vertex AI (Google Cloud), so usage goes on the Google Cloud bill, where trial or Cloud credits
@@ -43,11 +43,15 @@ export class VertexGemini {
     this.ai = ai ?? new GoogleGenAI({ vertexai: true, project: setup.project, location: setup.location, googleAuthOptions: { keyFilename: setup.keyFile } });
   }
 
-  /** Gemini via Vertex AI; if a call fails there and `fallback` (the AI Studio key) is set, that call uses it instead. */
-  generate(fallback: GenerateContent | null): GenerateContent {
+  /**
+   * Gemini via Vertex AI; if a call fails there (or doesn't answer within `timeoutMs`) and `fallback` (the AI Studio
+   * key) is set, that call uses it instead.
+   */
+  generate(fallback: GenerateContent | null, timeoutMs = GEMINI_TIMEOUT_MS): GenerateContent {
+    const vertex = withTimeout((p) => this.ai.models.generateContent(p), timeoutMs, 'Vertex AI');
     return async (params) => {
       try {
-        return markVertex(await this.ai.models.generateContent(params));
+        return markVertex(await vertex(params));
       } catch (e) {
         if (!fallback) throw e;
         this.noteFallback(e);
