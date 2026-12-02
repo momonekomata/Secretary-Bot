@@ -202,3 +202,31 @@ describe('month summary', () => {
     expect(monthEndSummary(store, chat, early, TZ)).toBeNull();
   });
 });
+
+describe('card_status: a card\'s bills in one call', () => {
+  it('shows the last two statements with payments and what is left, the next statement, and the latest payments', async () => {
+    const { tool, log } = setup();
+    const card = { paid_with: 'card', card: 'Store Card x9999', time: '' };
+    const pay = (date: string, amount: number) => log({ date, amount, category: 'card_payment', payee: 'Card bill', paid_with: 'bank', card: 'Store Card x9999', time: '' });
+    await tool('card_dates_set', { card: 'Store Card x9999', statement_day: 5, due_day: 25, remind_days_before: 0 });
+    await log({ ...card, date: '2026-09-20', amount: 1000, payee: 'Shop A' });
+    await pay('2026-10-20', 1000);
+    await log({ ...card, date: '2026-10-10', amount: 2000, payee: 'Shop B' });
+    await log({ ...card, date: '2026-10-30', amount: 500, payee: 'Shop C' });
+    await pay('2026-11-06', 1500);
+    await log({ ...card, date: '2026-11-06', amount: 300, payee: 'Shop D' });
+    await log({ paid_with: 'card', card: 'Other x2222', time: '', date: '2026-11-01', amount: 80, payee: 'Shop E' });
+
+    const text = (await tool('card_status', { card: 'store card' })).content;
+    expect(text).toContain('Store Card x9999:');
+    expect(text).toContain('Latest statement 2026-10-06 to 2026-11-05, due 2026-11-25: purchases logged ฿2,500 (2); payments logged ฿1,500: ฿1,000 still to pay.');
+    expect(text).toContain('Statement before 2026-09-06 to 2026-10-05, due 2026-10-25: purchases logged ฿1,000 (1); payments logged ฿1,000: paid in full.');
+    expect(text).toContain('Next statement so far: ฿300 (1 purchase(s) since 2026-11-05).');
+    expect(text).toMatch(/Latest payments: #\d+ 2026-11-06 ฿1,500; #\d+ 2026-10-20 ฿1,000\./);
+    expect(text).not.toContain('Other x2222');
+
+    const all = (await tool('card_status', { card: '' })).content;
+    expect(all).toContain('Other x2222:\n  Statement and due days not saved');
+    expect((await tool('card_status', { card: 'nope' })).content).toContain('No card matching "nope"');
+  });
+});

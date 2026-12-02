@@ -390,6 +390,49 @@ export function billLine(c: CardBalance, today: string): string {
 }
 
 /**
+ * Everything about the user's credit cards in one answer (for the AI): per card, its last two statements with the
+ * purchases logged on them, the bank's total when a statement was read, the payments logged against each and what's
+ * left; what is building up for the next statement; and the latest payments. One call instead of piecing it together
+ * from money_report.
+ */
+export function cardStatus(store: Store, chatKey: string, today: string, card = ''): string {
+  const txns = store.money(chatKey);
+  const infos = store.budget(chatKey).cards ?? [];
+  const cards = cardBalances(txns, infos, today).filter((c) => !card || sameCard(c.name, card) || c.name.toLowerCase().includes(card.toLowerCase()));
+  if (!cards.length) return card ? `No card matching "${card}" is in the log or has dates saved. Cards known: ${cardBalances(txns, infos, today).map((c) => c.name).join(', ') || 'none'}.` : 'No credit card is in the log yet.';
+  const r = (n: number) => Math.round(n * 100) / 100;
+  const out: string[] = [];
+  for (const c of cards) {
+    const lines = [`${c.name}:`];
+    const payments = paymentsFor(txns, c.name).sort((a, b) => b.ts.localeCompare(a.ts));
+    if (c.info) {
+      lines.push(`  Statement closes on day ${c.info.statementDay}, due on day ${c.info.dueDay}.`);
+      const latest = cardBill(txns, c.info, today);
+      const before = cardBill(txns, c.info, latest.closed);
+      for (const [label, b, until] of [['Latest statement', latest, '9999-12-31'], ['Statement before', before, latest.closed]] as const) {
+        // Payments for a statement: after it closed and up to the next statement's close (a later payment pays the next one).
+        const paid = r(net(payments.filter((x) => x.day > b.closed && x.day <= until)));
+        const owes = b.stated ? b.stated.total : b.amount;
+        const left = r(owes - paid);
+        const state = paid <= 0 ? (today > b.due ? 'NO PAYMENT LOGGED, past due' : 'no payment logged yet') : Math.abs(left) < 1 ? 'paid in full' : left > 0 ? `${baht(left)} still to pay` : `paid ${baht(-left)} more than it`;
+        lines.push(
+          `  ${label} ${b.opened} to ${b.closed}, due ${b.due}: purchases logged ${baht(b.amount)} (${b.count})` +
+            `${b.stated ? `; the bank's statement says ${baht(b.stated.total)}${b.stated.minimum ? ` (minimum ${baht(b.stated.minimum)})` : ''}` : ''}` +
+            `; payments logged ${baht(paid)}: ${state}.`,
+        );
+      }
+      lines.push(`  Next statement so far: ${baht(latest.next)} (${latest.nextCount} purchase(s) since ${latest.closed}).`);
+    } else {
+      lines.push(`  Statement and due days not saved (card_dates_set), so bills can only be compared with purchases since the last payment.`);
+      lines.push(`  Purchases logged since ${c.since || 'the start'}: ${baht(c.spent)} (${c.count}).`);
+    }
+    lines.push(payments.length ? `  Latest payments: ${payments.slice(0, 3).map((x) => `#${x.id} ${x.day} ${baht(x.amount)}`).join('; ')}.` : '  No bill payment logged on this card.');
+    out.push(lines.join('\n'));
+  }
+  return out.join('\n\n');
+}
+
+/**
  * Bill reminders for the evening money check: from a few days before the due date until a payment for the card is
  * logged (and for up to a week after the due date). Only statements with purchases logged on them.
  */
