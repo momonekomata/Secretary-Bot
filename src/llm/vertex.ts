@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { GoogleGenAI } from '@google/genai';
 import type { Config } from '../config';
-import type { GenerateContent } from './gemini';
+import { markVertex, type GenerateContent } from './gemini';
 
 /**
  * Gemini through Vertex AI (Google Cloud), so usage goes on the Google Cloud bill, where trial or Cloud credits
@@ -47,7 +47,7 @@ export class VertexGemini {
   generate(fallback: GenerateContent | null): GenerateContent {
     return async (params) => {
       try {
-        return await this.ai.models.generateContent(params);
+        return markVertex(await this.ai.models.generateContent(params));
       } catch (e) {
         if (!fallback) throw e;
         this.noteFallback(e);

@@ -121,6 +121,16 @@ export class Briefings {
     return parts.length ? parts.join('\n\n') : null;
   }
 
+  /** A warning when most of the Google Cloud credit is used (once at 80% and once at 95%); null otherwise. */
+  async creditWarning(): Promise<string | null> {
+    const bill = this.agent.cloudBill;
+    if (!bill) return null;
+    return bill.creditWarning(this.now(), this.cfg.timezone).catch((e) => {
+      console.warn('Google Cloud bill:', (e as Error).message);
+      return null;
+    });
+  }
+
   /** Yesterday's calories, when the user keeps a food diary. */
   private fastingSection(chatKey: string): string {
     const now = this.now();
@@ -226,10 +236,22 @@ export function usageStats(rows: UsageRow[], timeZone: string, now: Date): strin
       .filter(([, cost]) => cost > 0)
       .map(([name, cost]) => `${name} $${cost.toFixed(4)}`)
       .join(', ');
+  // Gemini split by route, once calls through Vertex AI are on record.
+  const gemini = monthRows.filter((u) => modelInfo(u.model).provider === 'gemini');
+  const vertex = gemini.filter((u) => u.via === 'vertex');
+  const routes = vertex.length
+    ? [
+        t(
+          `Gemini this month: Vertex AI (Google Cloud bill) $${sum(vertex).toFixed(4)} (${vertex.length} calls) · Gemini API key $${sum(gemini.filter((u) => u.via !== 'vertex')).toFixed(4)} (${gemini.length - vertex.length} calls)`,
+          `Gemini เดือนนี้: ผ่าน Vertex AI (บิล Google Cloud) $${sum(vertex).toFixed(4)} (${vertex.length} ครั้ง) · ผ่านคีย์ Gemini API $${sum(gemini.filter((u) => u.via !== 'vertex')).toFixed(4)} (${gemini.length - vertex.length} ครั้ง)`,
+        ),
+      ]
+    : [];
   return [
     t('📊 AI usage and estimated cost', '📊 การใช้งาน AI และค่าใช้จ่ายโดยประมาณ'),
     t(`Today: $${sum(todayRows).toFixed(4)} (${todayRows.length} calls)`, `วันนี้: $${sum(todayRows).toFixed(4)} (${todayRows.length} ครั้ง)`) + (todayRows.length ? ` · ${byProvider(todayRows)}` : ''),
     t(`This month: $${sum(monthRows).toFixed(4)} (${monthRows.length} calls)`, `เดือนนี้: $${sum(monthRows).toFixed(4)} (${monthRows.length} ครั้ง)`) + (monthRows.length ? ` · ${byProvider(monthRows)}` : ''),
+    ...routes,
     t(`Kept in log: $${sum(rows).toFixed(4)} (${rows.length} calls)`, `ในบันทึกที่เก็บไว้: $${sum(rows).toFixed(4)} (${rows.length} ครั้ง)`),
     '',
     t('This month by model:', 'เดือนนี้แยกตามโมเดล:'),
@@ -239,14 +261,17 @@ export function usageStats(rows: UsageRow[], timeZone: string, now: Date): strin
         )
       : [t('• no calls yet', '• ยังไม่มีการเรียกใช้')]),
     '',
-    t('Estimates from list prices; check your provider dashboards for exact billing.', 'ประมาณจากราคาตามประกาศ ยอดเรียกเก็บจริงดูได้ในแดชบอร์ดของผู้ให้บริการ'),
+    t(
+      'Estimates from list prices; check your provider dashboards for exact billing (/stats bill: the real Google Cloud bill, when its export to BigQuery is on).',
+      'ประมาณจากราคาตามประกาศ ยอดเรียกเก็บจริงดูได้ในแดชบอร์ดของผู้ให้บริการ (/stats bill: บิล Google Cloud จริง เมื่อเปิดการส่งออกไป BigQuery แล้ว)',
+    ),
   ].join('\n');
 }
 
-const CSV_COLUMNS: (keyof UsageRow)[] = ['ts', 'kind', 'model', 'input', 'output', 'cacheRead', 'cacheWrite', 'webSearches', 'cost'];
+const CSV_COLUMNS: (keyof UsageRow)[] = ['ts', 'kind', 'model', 'input', 'output', 'cacheRead', 'cacheWrite', 'webSearches', 'cost', 'via'];
 
 export function usageCsv(rows: UsageRow[]): string {
-  return [CSV_COLUMNS.join(','), ...rows.map((r) => CSV_COLUMNS.map((c) => String(r[c])).join(','))].join('\n') + '\n';
+  return [CSV_COLUMNS.join(','), ...rows.map((r) => CSV_COLUMNS.map((c) => String(r[c] ?? '')).join(','))].join('\n') + '\n';
 }
 
 /**

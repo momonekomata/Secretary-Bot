@@ -23,6 +23,13 @@ export function geminiVoiceGenerate(apiKey: string): GenerateContent {
 
 const LEVELS: Record<Effort, ThinkingLevel> = { low: ThinkingLevel.LOW, medium: ThinkingLevel.MEDIUM, high: ThinkingLevel.HIGH };
 
+/** Responses that came through Vertex AI (marked by VertexGemini), so their cost can be told apart from the API key's. */
+const viaVertex = new WeakSet<object>();
+export const markVertex = (res: GenerateContentResponse) => {
+  if (res && typeof res === 'object') viaVertex.add(res);
+  return res;
+};
+
 export function geminiUsage(model: string, res: GenerateContentResponse): Usage {
   const m = res.usageMetadata;
   const cached = m?.cachedContentTokenCount ?? 0;
@@ -32,6 +39,7 @@ export function geminiUsage(model: string, res: GenerateContentResponse): Usage 
     // Thinking tokens are billed as output.
     output: (m?.candidatesTokenCount ?? 0) + (m?.thoughtsTokenCount ?? 0),
     cacheRead: cached,
+    via: viaVertex.has(res) ? 'vertex' : 'key',
   };
 }
 

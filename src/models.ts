@@ -67,6 +67,8 @@ export interface Usage {
   webSearches?: number;
   /** A fixed charge on top of tokens, e.g. an estimated price per generated picture (USD). */
   fixedUsd?: number;
+  /** Gemini only: whether the call went through Vertex AI (Google Cloud bill) or the Gemini API key. */
+  via?: 'vertex' | 'key';
 }
 
 /** Per web search: Claude web search is $10 per 1,000; Gemini Google Search grounding about $14 per 1,000 queries (free allowance not counted). */

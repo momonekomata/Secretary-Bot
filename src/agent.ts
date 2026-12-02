@@ -8,6 +8,8 @@ import { characterPrompt, isBirthday, type Character } from './character';
 import type { Pictures } from './pictures';
 import { moodInstruction, splitMood } from './moods';
 import type { Hermes } from './hermes';
+import { NO_VERTEX, type CloudBill } from './cloudbill';
+import { usageStats } from './briefings';
 import { lessonsNote } from './lessons';
 import { DEFAULT_GOAL_ML } from './water';
 import { fastingNote, summarize } from './fasting';
@@ -194,6 +196,16 @@ export class Agent {
     this.refreshTools();
   }
 
+  /** The real Google Cloud bill (when Gemini goes through Vertex AI); set once at start. */
+  cloudBill: CloudBill | null = null;
+
+  /** What the AI has cost: her own estimate, and with `bill` the Google Cloud bill (for the ai_cost tool). */
+  async costReport(bill: boolean): Promise<string> {
+    const stats = usageStats(this.store.usage(), this.cfg.timezone, this.now());
+    if (!bill) return stats;
+    return `${stats}\n\n${this.cloudBill ? await this.cloudBill.report(this.now(), this.cfg.timezone, this.store.usage()) : NO_VERTEX()}`;
+  }
+
   private refreshTools() {
     this.tools = toolSpecs({ wanikani: !!this.cfg.wanikaniToken, google: this.google, maps: !!this.maps, pictures: !!this.pictures?.available, hermes: !!this.hermes?.available });
   }
@@ -244,6 +256,7 @@ export class Agent {
       cacheWrite: u.cacheWrite ?? 0,
       webSearches: u.webSearches ?? 0,
       cost,
+      ...(u.via ? { via: u.via } : {}),
     });
     return cost;
   }
@@ -446,6 +459,7 @@ export class Agent {
           readKept: (f, ask) => this.readKept(f, ask),
           botName: this.botName,
           hermes: this.hermes,
+          aiCost: (bill) => this.costReport(bill),
         }),
       onUsage: (u) => this.recordUsage(u, kind),
     });

@@ -401,6 +401,23 @@ Optional settings in `data/.env`: `VERTEX_LOCATION` (default `global`, where the
 card like any Google Cloud service (your `/limit` caps still apply). To go back to the Gemini API key, remove
 `vertex-key.json` or set `GEMINI_VIA_VERTEX=off`.
 
+### Step 4 (optional). Let the bot read the real bill
+
+`/stats` is the bot's own estimate. To see what Google actually charged, and how much credit is left, Google copies
+the bill into BigQuery (its database service) and the bot reads it there with the same key.
+
+1. In the console search bar type **Billing export** → **BigQuery export** tab → **Standard usage cost** →
+   **Edit settings**. Pick the Vertex AI project, create a dataset (e.g. `billing`), and **Save**.
+   Google starts filling it within a day.
+2. Search for **IAM** → find `secretary-bot@…` → **Edit** (pencil) → **Add another role**: **BigQuery Data Viewer**,
+   then again **BigQuery Job User** → **Save**.
+3. Send **`/stats bill`**. The bot finds the export table by itself. (If you put the dataset in another project, tell it
+   the table: `/stats bill table project.dataset.gcp_billing_export_v1_…`.)
+4. To see the credit left and get warnings at 80% and 95% used, tell it the credit you got and when, in the bill's
+   currency: `/stats bill credit 10000 2026-09-01`.
+
+Reading the bill costs nothing in practice: the queries are tiny and fit in BigQuery's free monthly allowance.
+
 ## Web app (the Runa app, optional)
 
 The bot serves an app (installable on the phone's home screen, and opened inside Telegram as a Mini App) at
