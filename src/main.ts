@@ -4,7 +4,7 @@ import { langFromPreferences, t, useLanguage } from './i18n';
 import { GoogleGenAI } from '@google/genai';
 import { Agent, type Providers } from './agent';
 import { Briefings } from './briefings';
-import { Channels, Secretary } from './channel';
+import { Channels, friendlyError, Secretary } from './channel';
 import { config } from './config';
 import { Google } from './google';
 import { anthropicCreate, ClaudeProvider } from './llm/claude';
@@ -21,7 +21,7 @@ import { modelInfo } from './models';
 import { scanEmail, scanSummary } from './money';
 import { Pictures } from './pictures';
 import { appChatCopy } from './webreplies';
-import { WebApp } from './webapp';
+import { HttpError, WebApp } from './webapp';
 import { apiRoutes } from './webapi';
 import { moreRoutes } from './webapi-more';
 import type { DocumentInput } from './documents';
@@ -248,7 +248,15 @@ if (hermes.available) hermes.resume();
 // The app's chat is the same conversation as Telegram. Pictures drawn on the way come back with the reply;
 // Hermes tasks the AI prepares need Telegram's Send button, so they're dropped here (as in the bot's own API).
 const appChat = async (chatKey: string, text: string, forAi?: string, images?: { mediaType: string; data: string }[], documents?: DocumentInput[]) => {
-  const reply = await agent.reply({ chatKey, text, fileText: forAi, images: images as ImageInput[] | undefined, documents, fileNames: documents?.map((d) => d.name), kind: 'app' });
+  let reply: string;
+  try {
+    reply = await agent.reply({ chatKey, text, fileText: forAi, images: images as ImageInput[] | undefined, documents, fileNames: documents?.map((d) => d.name), kind: 'app' });
+  } catch (e) {
+    // The app shows the same explanation as Telegram ("the AI key was rejected", "try again shortly"…), not a bare
+    // "Something went wrong"; the full error goes to the log.
+    console.log('App chat error:', e);
+    throw new HttpError(502, friendlyError(e));
+  }
   agent.hermes?.take(chatKey);
   const pics = agent.pictures?.take(chatKey) ?? [];
   store.notePictures(chatKey, pics.flatMap((p) => (p.id ? [p.id] : [])));
