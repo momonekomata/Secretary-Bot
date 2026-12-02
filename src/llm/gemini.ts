@@ -48,10 +48,41 @@ const LEVELS: Record<Effort, ThinkingLevel> = { low: ThinkingLevel.LOW, medium: 
 
 /** Responses that came through Vertex AI (marked by VertexGemini), so their cost can be told apart from the API key's. */
 const viaVertex = new WeakSet<object>();
+/** The model turns those responses carried (the provider sends them back as they are, within the turn). */
+const vertexContents = new WeakSet<object>();
 export const markVertex = (res: GenerateContentResponse) => {
-  if (res && typeof res === 'object') viaVertex.add(res);
+  if (res && typeof res === 'object') {
+    viaVertex.add(res);
+    for (const c of res.candidates ?? []) if (c.content) vertexContents.add(c.content);
+  }
   return res;
 };
+
+/**
+ * Google's documented stand-in for a thought signature the receiving endpoint didn't make. Vertex AI and the Gemini
+ * API key don't accept each other's signatures ("Corrupted thought signature"), so when a turn moves from one to the
+ * other partway through a tool call, the other route's function calls carry this instead (a last resort: the model
+ * loses that step's reasoning, not the call itself).
+ */
+export const SKIP_SIGNATURE = 'skip_thought_signature_validator';
+
+/** `params` for one route: model turns signed by the other route get the stand-in (only those; the rest unchanged). */
+export function signaturesFor(params: GenerateContentParameters, route: 'vertex' | 'key'): GenerateContentParameters {
+  if (!Array.isArray(params.contents)) return params;
+  let changed = false;
+  const contents = (params.contents as Content[]).map((c) => {
+    const signed = c && typeof c === 'object' && c.role === 'model' && c.parts?.some((p) => p.thoughtSignature);
+    if (!signed || vertexContents.has(c) === (route === 'vertex')) return c;
+    changed = true;
+    const parts = c.parts!.map((p) => {
+      if (!p.thoughtSignature) return p;
+      const { thoughtSignature: _drop, ...rest } = p;
+      return p.functionCall ? { ...rest, thoughtSignature: SKIP_SIGNATURE } : rest;
+    });
+    return { ...c, parts };
+  });
+  return changed ? { ...params, contents } : params;
+}
 
 export function geminiUsage(model: string, res: GenerateContentResponse): Usage {
   const m = res.usageMetadata;
