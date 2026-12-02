@@ -44,7 +44,7 @@ In Telegram, tap the **/** button for the command menu. Send `/help` for a short
 | **A payment / transfer slip** | It reads it and logs the spending (see [Money](#9-money-spending-and-budgets)). Several slips at once are fine. |
 | **Any other photo** | It describes it, reads text in it, or translates it (e.g. a Japanese sign or menu). |
 | **A voice note** (Thai, English, Japanese…) | It transcribes and translates it, then replies. Any to-dos or reminders you mention are created. |
-| **A file**: PDF, Word (.docx) or text | It reads it, so you can ask about it ("what's the total on this invoice?"). Up to about 15 MB. A password-protected PDF (most bank e-statements) can't be opened: send screenshots of its pages, or a copy saved without the password. |
+| **A file**: PDF, Word (.docx) or text | It reads it, so you can ask about it ("what's the total on this invoice?"). Up to about 15 MB. Password-protected PDFs (most bank e-statements) are opened with your saved birth date or passwords: see [Locked bank statements](#91a-locked-bank-statements). |
 | **Your location** | It becomes your weather city, and it can find places near you. |
 
 Examples:
@@ -107,6 +107,7 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | Command | What it does |
 |---|---|
 | `/budget` (or `/money`) | This month's spending by category against your budget |
+| `/pdfpass` | Birth date and passwords for locked bank statements: `/pdfpass birthday YYYY-MM-DD`, `/pdfpass add <password> <bank>`, `/pdfpass remove <bank>` |
 | `/budget last` | Last month |
 | `/budget list` | Recent transactions with their numbers |
 | `/budget set 20000` | Monthly budget (`0` removes it) |
@@ -299,6 +300,14 @@ Send `/brief` to get the morning briefing any time.
 - **Just tell it:** "haircut 350", "paid the electricity bill 1,240", "salary came in, 45,000".
 - **Unclear transfers:** it logs a transfer to a person or company and asks what it was for. Answer ("that was rent") and it fixes the category.
 - A slip from a restaurant is **not** added to your food diary unless you ask.
+
+### 9.1a Locked bank statements
+Most banks send statements as PDFs locked with a password, usually your birth date. Each bank writes it its own way: day-month-year or month-day-year, Christian or Buddhist year, 4 or 2 digits.
+- **Save your birth date once:** `/pdfpass birthday 1990-05-17` (a Buddhist year such as 2533 works too), or in the app: Settings → PDF passwords. Runa tries every way of writing it, and remembers which way opened each bank's files (by the file name), so next time that one is tried first. `/pdfpass` shows what's saved and what she has learned.
+- **Other passwords** (an ID-card number, a code the bank chose): `/pdfpass add <password> <bank>`.
+- **If nothing opens a file**, she says so. In Telegram or LINE, save the right password then and she opens the waiting file at once (within 30 minutes); in the app, add it in Settings and send the file again.
+- The PDF is opened on the NAS (with qpdf, part of the Docker image). The passwords stay in `data/store.json` on the NAS: they are never sent to the AI, never shown back in full, and left out of `/export`. Delete your `/pdfpass` message from the chat afterwards if you like.
+- **Dates on statements:** most Thai banks write DD/MM/YY, some MM/DD/YY. Runa works out each bank's order from the statement period, remembers it, and asks if it's still unclear.
 
 ### 9.2 Categories
 | Spending | | Income | Not counted as spending |

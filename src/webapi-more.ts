@@ -1,4 +1,5 @@
-import { lockedPdf, pdfLocked, type DocumentInput } from './documents';
+import { pdfLocked, type DocumentInput } from './documents';
+import { hasQpdf, learnedFormats, maskPassword, parseBirthDate, stillLocked, unlockPdf, type PdfSecrets } from './pdfunlock';
 import type { Limit } from './agent';
 import { CHARACTER_SECTIONS, editCharacter, findSection, type CharacterEdit } from './character';
 import type { Config, Effort } from './config';
@@ -69,6 +70,12 @@ export function moreRoutes(deps: MoreDeps): Route[] {
     };
   };
 
+  // Only whether a birth date is saved and masked passwords ever leave the NAS, never the values.
+  const pdfView = () => {
+    const s = store.settings().pdfSecrets ?? {};
+    return { available: hasQpdf(), birthDate: !!s.birthDate, passwords: (s.passwords ?? []).map((p) => ({ label: p.label, hint: maskPassword(p.value) })), learned: learnedFormats(s) };
+  };
+
   const settingsView = (user: WebUser) => {
     const s = store.settings();
     const since = localClock(new Date(now().getTime() - 29 * 864e5), tz).day;
@@ -103,6 +110,7 @@ export function moreRoutes(deps: MoreDeps): Route[] {
       sessions: deps.sessions?.list(user) ?? [],
       hermes: store.hermesRuns().filter((r) => r.chatKey === user.chatKey).map((r) => ({ task: r.task, started: new Date(r.started).toISOString(), deep: !!r.deep })),
       export: !!deps.exportZip,
+      pdf: pdfView(),
       lang: lang(),
     };
   };
@@ -310,6 +318,38 @@ export function moreRoutes(deps: MoreDeps): Route[] {
       },
     },
     {
+      // PDF passwords: birthDate (YYYY-MM-DD, or null to forget), add { label, value }, or remove (a label).
+      method: 'PUT',
+      path: '/pdf-secrets',
+      run: ({ body }) => {
+        const s: PdfSecrets = { ...(store.settings().pdfSecrets ?? {}) };
+        const dropFormats = (test: (id: string) => boolean) => (s.formats = Object.fromEntries(Object.entries(s.formats ?? {}).filter(([, id]) => !test(id))));
+        if (body.birthDate !== undefined) {
+          if (body.birthDate === null || body.birthDate === '') delete s.birthDate;
+          else {
+            const d = parseBirthDate(String(body.birthDate));
+            if (!d) throw new HttpError(400, t('Give the date as YYYY-MM-DD', 'ใส่วันที่แบบ YYYY-MM-DD'));
+            s.birthDate = d;
+          }
+          dropFormats((id) => id.startsWith('birth:'));
+        }
+        const add = body.add as { label?: unknown; value?: unknown } | undefined;
+        if (add) {
+          const value = String(add.value ?? '').trim().slice(0, 100);
+          const label = String(add.label ?? '').trim().slice(0, 40) || t(`password ${(s.passwords?.length ?? 0) + 1}`, `รหัส ${(s.passwords?.length ?? 0) + 1}`);
+          if (!value) throw new HttpError(400, t('Type the password', 'พิมพ์รหัสผ่าน'));
+          s.passwords = [...(s.passwords ?? []).filter((p) => p.label.toLowerCase() !== label.toLowerCase()), { label, value }].slice(-20);
+        }
+        if (typeof body.remove === 'string') {
+          const label = body.remove.toLowerCase();
+          s.passwords = (s.passwords ?? []).filter((p) => p.label.toLowerCase() !== label);
+          dropFormats((id) => id.toLowerCase() === `saved:${label}`);
+        }
+        store.updateSettings({ pdfSecrets: s });
+        return { json: pdfView() };
+      },
+    },
+    {
       method: 'PUT',
       path: '/picture-style',
       run: ({ body }) => {
@@ -466,8 +506,14 @@ export function moreRoutes(deps: MoreDeps): Route[] {
           const name = String(d.name ?? 'document.pdf').replace(/[^\p{L}\p{N} ._()-]/gu, '').slice(0, 100) || 'document.pdf';
           const buf = Buffer.from(d.data, 'base64');
           if (buf.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(400, 'Only PDF files');
-          if (pdfLocked(buf)) throw new HttpError(400, lockedPdf(name));
-          documents.push({ name, mediaType: 'application/pdf', data: d.data });
+          let data = d.data;
+          if (pdfLocked(buf)) {
+            // Opened on the NAS with the saved birth date or passwords; the AI never sees them.
+            const u = hasQpdf() ? await unlockPdf(store, name, buf) : null;
+            if (!u) throw new HttpError(400, stillLocked(name, 'app'));
+            data = u.data.toString('base64');
+          }
+          documents.push({ name, mediaType: 'application/pdf', data });
         }
         if (!images.length && !documents.length) throw new HttpError(400, 'No photo');
         const chat = deps.chat;

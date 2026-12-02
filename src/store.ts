@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { Receipts } from './receipts';
+import type { PdfSecrets } from './pdfunlock';
 import { join } from 'node:path';
 import type { Effort } from './config';
 import type { ReviewSession } from './review';
@@ -162,6 +163,8 @@ export interface City {
 
 /** Bot-wide settings changed from chat with /settings, /model, /setcity, /addtopic... */
 export interface Settings {
+  /** Birth date and passwords for locked PDFs (bank statements), and which way opened each bank's files. Never exported. */
+  pdfSecrets?: PdfSecrets;
   model?: string;
   effort?: Effort;
   translateTo?: string;

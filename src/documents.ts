@@ -124,6 +124,9 @@ export function fileToInput(name: string, mime: string, buf: Buffer): FileInput 
   }
 }
 
+/** What the bot asks the AI when a file comes without a message. */
+export const FILE_ASK = 'I sent you this file. Tell me briefly what it is and the key points, then ask what I want to do with it.';
+
 /** Whether a PDF is encrypted (bank e-statements usually are, with a password): the AI can't open those. */
 export function pdfLocked(buf: Buffer): boolean {
   return /\/Encrypt\s*\d+\s+\d+\s+R|\/Encrypt\s*<</.test(buf.toString('latin1'));

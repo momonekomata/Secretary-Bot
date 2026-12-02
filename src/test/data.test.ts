@@ -151,7 +151,7 @@ describe('/export', () => {
     store.addFood('telegram:1', { ts: NOW.toISOString(), day: '2026-11-07', meal: 'lunch', name: 'Pad thai, extra "egg"', portion: '1 plate', kcal: 600, protein: 20, carbs: 80, fat: 20 });
     store.logWeight('telegram:1', '2026-11-07', 70.5);
     store.addMemory('telegram:1', 'Likes matcha');
-    store.updateSettings({ preferences: ['Use emoji'] });
+    store.updateSettings({ preferences: ['Use emoji'], pdfSecrets: { birthDate: '1990-05-17', passwords: [{ label: 'Test Bank', value: 'made-up-secret' }] } });
     agent.health.db.merge({ '2026-11-06': { steps: 8000, extra: { hrv: 42 }, workouts: [{ type: 'running', start: '07:00', minutes: 30, km: 5, kcal: 300, steps: 4000, avgHr: 150, maxHr: 170 }] } }, true);
 
     const r = (await runCommand('/export', ctx))!;
@@ -167,6 +167,10 @@ describe('/export', () => {
     expect(row[cols.indexOf('steps')]).toBe('8000');
     expect(row[cols.indexOf('hrv_ms')]).toBe('42');
     expect(row[cols.indexOf('workout_min')]).toBe('30');
+    // PDF passwords never leave the NAS, not even in the export.
+    const profile = unzipEntry(r.file!.data, 'profile_and_settings.json')!.toString('utf8');
+    expect(profile).toContain('Use emoji');
+    expect(profile).not.toMatch(/made-up-secret|1990-05-17|pdfSecrets/);
     expect(unzipEntry(r.file!.data, 'workouts.csv')!.toString('utf8')).toContain('2026-11-06,07:00,running,30,5,300');
     expect(unzipEntry(r.file!.data, 'memories.csv')!.toString('utf8')).toContain('Likes matcha');
     const json = JSON.parse(unzipEntry(r.file!.data, 'profile_and_settings.json')!.toString('utf8'));

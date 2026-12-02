@@ -61,6 +61,22 @@ function scheduleCard(d) {
   return `<section class="card"><h2>🕗 ${esc(T('schedule'))}</h2><ul class="list">${rows.map(([k, v]) => `<li><span class="grow">${esc(T(k))}</span><span class="time">${esc(v)}</span></li>`).join('')}</ul></section>`;
 }
 
+/** Birth date and passwords that open locked bank statements. Values never come back from the server, only hints. */
+function pdfCard(d) {
+  const p = d.pdf;
+  const saved = p.passwords.map((x) => `<li><span class="grow">${esc(x.label)} <span class="muted small">${esc(x.hint)}</span></span><button class="icon-del" type="button" data-delpass="${esc(x.label)}" aria-label="${esc(T('delete'))}">🗑</button></li>`).join('');
+  return `<section class="card"><h2>🔒 ${esc(T('pdfPasswords'))}</h2>
+    <p class="muted small" style="margin:0 0 10px">${esc(T('pdfPasswordsHint'))}</p>
+    ${p.available ? '' : `<p class="small" style="margin:0 0 10px">! ${esc(T('pdfNoQpdf'))}</p>`}
+    <p class="small" style="margin:0">${esc(T('birthDate'))}: ${p.birthDate ? `<span style="color:var(--good-text)">✓ ${esc(T('savedWord'))}</span> <button class="chip" type="button" id="pdf-forget">✕ ${esc(T('forget'))}</button>` : `<span class="muted">${esc(T('notSaved'))}</span>`}</p>
+    <form class="inline" id="pdf-birth"><input type="date" name="birthDate" required aria-label="${esc(T('birthDate'))}"><button class="btn ghost" type="submit">${esc(T('save'))}</button></form>
+    ${saved ? `<ul class="list">${saved}</ul>` : ''}
+    <form class="inline" id="pdf-add" autocomplete="off"><input name="label" placeholder="${esc(T('pdfBank'))}" aria-label="${esc(T('pdfBank'))}" maxlength="40">
+      <input name="value" type="password" placeholder="${esc(T('password'))}" aria-label="${esc(T('password'))}" required maxlength="100" autocomplete="new-password">
+      <button class="btn ghost" type="submit">＋</button></form>
+    ${p.learned.length ? `<p class="small muted" style="margin:12px 0 4px">${esc(T('pdfLearned'))}</p><ul class="list">${p.learned.map((l) => `<li><span class="grow small"><strong>${esc(l.sender)}…</strong> → ${esc(l.label)}</span></li>`).join('')}</ul>` : ''}</section>`;
+}
+
 function moreCard(d) {
   return `<section class="card"><h2>🔌 ${esc(T('connections'))}</h2><button class="btn ghost" type="button" id="status">${esc(T('checkStatus'))}</button><pre class="status" id="status-out"></pre>
     ${d.hermes.length ? `<p class="small muted" style="margin:12px 0 0">${esc(T('hermesRunning'))}</p><ul class="list">${d.hermes.map((h) => `<li><span class="grow">${h.deep ? '🔬 ' : ''}${esc(h.task)}</span><span class="time">${esc(fmtDate(h.started, { day: 'numeric', month: 'short' }))}</span></li>`).join('')}</ul>` : ''}
@@ -69,7 +85,7 @@ function moreCard(d) {
 
 export async function render(el) {
   const d = await api('/settings');
-  el.innerHTML = `<h1>${esc(T('settings'))}</h1>${appCard(d)}${aiCard(d)}${costCard(d)}${newsCard(d)}${scheduleCard(d)}${moreCard(d)}`;
+  el.innerHTML = `<h1>${esc(T('settings'))}</h1>${appCard(d)}${aiCard(d)}${costCard(d)}${newsCard(d)}${scheduleCard(d)}${pdfCard(d)}${moreCard(d)}`;
   const again = () => render(el);
   const on = (sel, ev, fn) => el.querySelectorAll(sel).forEach((x) => x.addEventListener(ev, (e) => fn(e, x)));
 
@@ -85,6 +101,19 @@ export async function render(el) {
     await api('/app-chat-copies', { method: 'PUT', body: { on: e.target.checked } });
     toast(T('saved'));
   });
+  const pdf = async (body) => {
+    try {
+      await api('/pdf-secrets', { method: 'PUT', body });
+      toast(T('saved'));
+      await again();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+  on('#pdf-birth', 'submit', (e) => (e.preventDefault(), pdf({ birthDate: e.target.birthDate.value })));
+  on('#pdf-forget', 'click', () => confirm(T('confirmDelete')) && pdf({ birthDate: null }));
+  on('#pdf-add', 'submit', (e) => (e.preventDefault(), pdf({ add: { label: e.target.label.value, value: e.target.value.value } })));
+  on('[data-delpass]', 'click', (_e, b) => confirm(T('confirmDelete')) && pdf({ remove: b.dataset.delpass }));
   on('#install', 'click', async () => (await install()) && toast(T('installed')));
   on('#logout', 'click', async () => {
     await api('/logout', { method: 'POST' });

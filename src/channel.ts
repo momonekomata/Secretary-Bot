@@ -11,7 +11,8 @@ import type { GenerateContent } from './llm/gemini';
 import { withProposals } from './hermes';
 import type { Store } from './store';
 import { joinSpeech, splitLanguages, styleRejected, trimSilence, wav, voiceName, modelUnavailable, type SpeechLang, speakable, synthesize, toGeminiAudio, TTS_MODELS, type Speech } from './audio';
-import { fileToInput, UserFacingError } from './documents';
+import { documentKind, FILE_ASK, fileToInput, pdfLocked, UserFacingError } from './documents';
+import { hasQpdf, keepLocked, stillLocked, unlockPdf } from './pdfunlock';
 import type { JapaneseDaily } from './japanese';
 import type { Reviews } from './review';
 import { lang, t } from './i18n';
@@ -265,10 +266,22 @@ export class Secretary {
       if (imported) return { text: imported };
     }
     if (m.file) {
-      const f = fileToInput(m.file.name, m.file.mime, m.file.data);
-      const ask = m.text || 'I sent you this file. Tell me briefly what it is and the key points, then ask what I want to do with it.';
+      // A locked PDF (a bank statement) is opened here with the saved birth date or passwords; the AI never sees them.
+      let data = m.file.data;
+      let opened = '';
+      if (documentKind(m.file.name, m.file.mime) === 'pdf' && pdfLocked(data)) {
+        const u = hasQpdf() ? await unlockPdf(this.store, m.file.name, data) : null;
+        if (!u) {
+          if (hasQpdf()) keepLocked(m.chatKey, m.file.name, data, m.text);
+          return { text: stillLocked(m.file.name, 'chat') };
+        }
+        data = u.data;
+        opened = t(`🔓 Opened with ${u.label}.\n\n`, `🔓 เปิดด้วย${u.label}\n\n`);
+      }
+      const f = fileToInput(m.file.name, m.file.mime, data);
+      const ask = m.text || FILE_ASK;
       return {
-        text: await this.agent.reply({
+        text: opened + await this.agent.reply({
           chatKey: m.chatKey,
           text: ask,
           images: f.images,

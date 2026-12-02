@@ -3,8 +3,9 @@
 #   docker build -t secretary-bot .
 FROM node:22-slim
 # ffmpeg converts LINE voice messages for Gemini and encodes spoken replies;
-# unar and bsdtar unpack Samsung Health exports (.rar or .zip) for /healthimport.
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg unar libarchive-tools && rm -rf /var/lib/apt/lists/*
+# unar and bsdtar unpack Samsung Health exports (.rar or .zip) for /healthimport;
+# qpdf opens password-protected bank statements (PDF) with the owner's saved birth date or passwords.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg unar libarchive-tools qpdf && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
