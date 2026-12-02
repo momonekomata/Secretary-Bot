@@ -260,3 +260,54 @@ describe('Streaming through the real SDK', () => {
     expect(res.usageMetadata?.promptTokenCount).toBe(50);
   });
 });
+
+describe('A turn that moves between Vertex AI and the API key partway through a tool call', () => {
+  const setup = { keyFile: 'k.json', project: 'p', location: 'global' };
+  const call = (sig: string) => ({ candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'money_log', args: {} }, thoughtSignature: sig }, { text: 'ok', thoughtSignature: `${sig}-text` }] }, finishReason: 'STOP' }] });
+  const done = { candidates: [{ content: { role: 'model', parts: [{ text: 'Noted, the card is paid.' }] }, finishReason: 'STOP' }] };
+  const asRes = (o: object) => Object.assign(new GenerateContentResponse(), structuredClone(o));
+  const turn = async (gen: GenerateContent) => {
+    const { GeminiProvider } = await import('../llm/gemini');
+    return new GeminiProvider(gen).run({
+      model: 'gemini-3.8-flash',
+      effort: 'medium',
+      system: 's',
+      history: [],
+      userText: 'the card bill is paid',
+      tools: [{ name: 'money_log', description: 'd', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }],
+      webTools: false,
+      runTool: async () => ({ content: 'logged' }),
+      onUsage: () => undefined,
+    });
+  };
+  const signatures = (p: { contents?: unknown }) =>
+    (p.contents as { role: string; parts: { thoughtSignature?: string }[] }[]).filter((c) => c.role === 'model').flatMap((c) => c.parts.map((x) => x.thoughtSignature));
+
+  it("gives the API key the stand-in signature for Vertex AI's tool call, not Vertex AI's own", async () => {
+    const { SKIP_SIGNATURE } = await import('../llm/gemini');
+    let n = 0;
+    const vertex = new VertexGemini(setup, () => undefined, { models: { generateContent: () => (n++ === 0 ? Promise.resolve(asRes(call('vertex-sig'))) : new Promise(() => undefined)) } } as never);
+    vertex.firstTryMs = 20;
+    const sent: { contents?: unknown }[] = [];
+    const key: GenerateContent = async (p) => (sent.push(structuredClone(p)), asRes(done));
+    expect((await turn(vertex.generate(key))).text).toBe('Noted, the card is paid.');
+    expect(signatures(sent[0])).toEqual([SKIP_SIGNATURE, undefined]); // the call keeps a signature, the text part none
+  });
+
+  it("does the same the other way, and leaves each route's own signatures alone", async () => {
+    const { SKIP_SIGNATURE } = await import('../llm/gemini');
+    const sentToVertex: { contents?: unknown }[] = [];
+    const vertex = new VertexGemini(setup, () => undefined, { models: { generateContent: async (p: { contents?: unknown }) => (sentToVertex.push(structuredClone(p)), asRes(sentToVertex.length === 1 ? call('vertex-sig') : done)) } } as never);
+    // Both steps on Vertex AI: its own signature goes back unchanged.
+    await turn(vertex.generate(async () => asRes(done)));
+    expect(signatures(sentToVertex[1])).toEqual(['vertex-sig', 'vertex-sig-text']);
+    // The key answers the first step (Vertex AI paused), Vertex AI the second: it gets the stand-in.
+    sentToVertex.length = 0;
+    let clock = 0;
+    vertex.now = () => clock;
+    vertex.pausedUntil = 1;
+    const key: GenerateContent = async () => ((clock = 2), asRes(call('key-sig')));
+    await turn(vertex.generate(key));
+    expect(signatures(sentToVertex[0])).toEqual([SKIP_SIGNATURE, undefined]);
+  });
+});

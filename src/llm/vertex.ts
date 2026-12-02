@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, readFileSync } from 'node:fs';
 import { GenerateContentResponse, GoogleGenAI, type Candidate, type GenerateContentParameters } from '@google/genai';
 import type { Config } from '../config';
-import { GEMINI_TIMEOUT_MS, markVertex, withTimeout, type GenerateContent } from './gemini';
+import { GEMINI_TIMEOUT_MS, markVertex, signaturesFor, withTimeout, type GenerateContent } from './gemini';
 
 /**
  * Gemini through Vertex AI (Google Cloud), so usage goes on the Google Cloud bill, where trial or Cloud credits
@@ -166,13 +166,13 @@ export class VertexGemini {
    */
   generate(fallback: GenerateContent | null, timeoutMs = GEMINI_TIMEOUT_MS, firstTryMs?: number, opts: { stream?: boolean } = {}): GenerateContent {
     return async (params) => {
-      if (fallback && this.now() < this.pausedUntil) return fallback(params);
+      if (fallback && this.now() < this.pausedUntil) return fallback(signaturesFor(params, 'key'));
       const streamed = !!opts.stream && !!fallback;
       const limit = fallback && !streamed ? Math.min(timeoutMs, firstTryMs ?? this.firstTryMs) : timeoutMs;
       const call: GenerateContent = streamed ? (p) => collectStream(this.ai as unknown as StreamingModels, p, this.firstChunkMs) : (p) => this.ai.models.generateContent(p);
       const st: CallStages = { start: Date.now() };
       try {
-        const res = markVertex(await stages.run(st, () => withTimeout(call, limit, 'Vertex AI')(params)));
+        const res = markVertex(await stages.run(st, () => withTimeout(call, limit, 'Vertex AI')(signaturesFor(params, 'vertex'))));
         this.pauses = 0;
         return res;
       } catch (err) {
@@ -181,7 +181,7 @@ export class VertexGemini {
         if (!fallback) throw e;
         this.noteFallback(e);
         if (VertexGemini.isOutage(e)) this.pause();
-        return fallback(params);
+        return fallback(signaturesFor(params, 'key'));
       }
     };
   }
