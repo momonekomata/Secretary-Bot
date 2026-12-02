@@ -50,7 +50,8 @@ try {
 } catch (e) {
   console.warn('Vertex AI not used:', (e as Error).message);
 }
-const geminiGenerate: GenerateContent | null = vertex ? vertex.generate(studioGenerate) : studioGenerate;
+// Chat streams from Vertex AI, so a call stuck in its queue is noticed in seconds (see VertexGemini.generate).
+const geminiGenerate: GenerateContent | null = vertex ? vertex.generate(studioGenerate, undefined, undefined, { stream: true }) : studioGenerate;
 const providers: Providers = {
   ...(geminiGenerate ? { gemini: new GeminiProvider(geminiGenerate) } : {}),
   ...(config.anthropicKey || process.env.ANTHROPIC_AUTH_TOKEN ? { claude: new ClaudeProvider(anthropicCreate()) } : {}),
