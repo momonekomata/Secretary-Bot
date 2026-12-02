@@ -459,6 +459,8 @@ export interface TxnInput {
   /** For a loan instalment: which loan, and the interest part. */
   loan?: string;
   interest?: number;
+  /** The kept slip or statement it was read from. */
+  doc?: string;
 }
 
 /** Turns an AI-given date (Gregorian, or Buddhist-era like 2569) and time into a day and an instant. */
@@ -475,8 +477,26 @@ export function when(date: string, time: string | undefined, timeZone: string, n
   return { day: `${year}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`, ts: at.toISOString() };
 }
 
-/** Finds an already-logged copy: same reference number, or the same amount and direction within 20 minutes. */
-export function findDuplicate(existing: Txn[], t: Omit<Txn, 'id'>): Txn | undefined {
+/** Payee names that share a real word ("GAME STORE PTE.LTD." and "Game Store"), company suffixes aside. */
+export function samePayee(a: string, b: string): boolean {
+  const words = (s: string) =>
+    new Set(
+      s
+        .toLowerCase()
+        .replace(/บริษัท|จำกัด|\(มหาชน\)|\b(pte|ltd|co|inc|llc|plc|limited|company|corp|the|thailand|th|www|com)\b/g, ' ')
+        .split(/[^a-z0-9\u0e00-\u0e7f]+/)
+        .filter((w) => w.length >= 4),
+    );
+  const x = words(a);
+  return [...words(b)].some((w) => x.has(w));
+}
+
+/**
+ * Finds an already-logged copy: same reference number, or the same amount and direction within 20 minutes.
+ * A row without a time (a card statement) instead matches the same amount a day either side (statements may show
+ * the posting date) at the same shop or on the same card, e.g. a purchase already logged from its card alert.
+ */
+export function findDuplicate(existing: Txn[], t: Omit<Txn, 'id'>, timeless = false): Txn | undefined {
   const ref = t.ref?.replace(/\s+/g, '');
   if (ref) {
     const same = existing.find((x) => x.ref?.replace(/\s+/g, '') === ref);
@@ -484,12 +504,13 @@ export function findDuplicate(existing: Txn[], t: Omit<Txn, 'id'>): Txn | undefi
   }
   if (t.emailId && existing.some((x) => x.emailId === t.emailId && x.amount === t.amount)) return existing.find((x) => x.emailId === t.emailId && x.amount === t.amount);
   const at = Date.parse(t.ts);
+  const like = (x: Txn) =>
+    Math.abs(x.amount - t.amount) < 0.005 && (x.currency ?? 'THB') === (t.currency ?? 'THB') && (flowOf(x.category) === 'in') === (flowOf(t.category) === 'in');
+  const near = existing.find((x) => like(x) && Math.abs(Date.parse(x.ts) - at) <= 20 * 60_000);
+  if (near || !timeless) return near;
+  const dayMs = (d: string) => Date.parse(`${d}T00:00:00Z`);
   return existing.find(
-    (x) =>
-      Math.abs(x.amount - t.amount) < 0.005 &&
-      (x.currency ?? 'THB') === (t.currency ?? 'THB') &&
-      (flowOf(x.category) === 'in') === (flowOf(t.category) === 'in') &&
-      Math.abs(Date.parse(x.ts) - at) <= 20 * 60_000,
+    (x) => like(x) && Math.abs(dayMs(x.day) - dayMs(t.day)) <= 86_400_000 && (samePayee(x.payee, t.payee) || (!!x.card && !!t.card && sameCard(x.card, t.card))),
   );
 }
 
@@ -522,6 +543,7 @@ export function logTxn(store: Store, chatKey: string, input: TxnInput, timeZone:
     ...(input.discount && input.discount > 0 ? { discount: Math.round(input.discount * 100) / 100 } : {}),
     source: input.source,
     ...(input.emailId ? { emailId: input.emailId } : {}),
+    ...(input.doc ? { doc: input.doc } : {}),
   };
   const method = category === 'card_payment' ? null : findMethod(input.paidWith ?? '');
   const card = clean(input.card);
@@ -536,9 +558,15 @@ export function logTxn(store: Store, chatKey: string, input: TxnInput, timeZone:
     t.card = card;
     if (!method && category !== 'card_payment' && category !== 'refund') t.method = 'card';
   }
-  const dup = findDuplicate(store.money(chatKey).filter((x) => !batch.added.has(x.id) && !batch.matched.has(x.id)), t);
+  const timeless = !/^\d{1,2}:\d{2}/.test(input.time ?? '');
+  const dup = findDuplicate(store.money(chatKey).filter((x) => !batch.added.has(x.id) && !batch.matched.has(x.id)), t, timeless);
   if (dup) {
     batch.matched.add(dup.id);
+    // What the copy adds (the card from a statement, the slip itself) fills in what the logged one lacks.
+    const fill: Partial<Txn> = {};
+    if (t.card && !dup.card && (dup.method ?? t.method) === 'card') Object.assign(fill, { card: t.card, method: 'card' });
+    if (t.doc && !dup.doc) fill.doc = t.doc;
+    if (Object.keys(fill).length) store.updateMoney(chatKey, dup.id, fill);
     return { txn: dup, duplicate: true };
   }
   const added = store.addMoney(chatKey, t);
@@ -553,7 +581,7 @@ export function txnLine(x: Txn): string {
   const m = flowOf(x.category) === 'out' ? methodOf(x) : null;
   const paid = m ? ` ${PAY_METHODS[m].label.split(' ')[0]}${m === 'card' && cardOf(x) ? ` ${cardOf(x)}` : ''}` : '';
   const paidOff = x.category === 'card_payment' && x.card ? ` → ${x.card}` : x.category === 'loan' && x.loan ? ` → ${x.loan}${x.interest ? t(` (interest ${baht(x.interest)})`, ` (ดอกเบี้ย ${baht(x.interest)})`) : ''}` : '';
-  return `#${x.id} ${x.day.slice(5)} ${sign}${amount} ${labelOf(x.category).split(' ')[0]} ${x.payee}${paidOff}${paid}${extra ? ` (${extra})` : ''}`;
+  return `#${x.id} ${x.day.slice(5)} ${sign}${amount} ${labelOf(x.category).split(' ')[0]} ${x.payee}${paidOff}${paid}${extra ? ` (${extra})` : ''}${x.doc ? ' 📎' : ''}`;
 }
 
 // --- reports ---

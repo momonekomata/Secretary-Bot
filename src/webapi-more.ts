@@ -1,3 +1,4 @@
+import { lockedPdf, pdfLocked, type DocumentInput } from './documents';
 import type { Limit } from './agent';
 import { CHARACTER_SECTIONS, editCharacter, findSection, type CharacterEdit } from './character';
 import type { Config, Effort } from './config';
@@ -28,7 +29,7 @@ export interface MoreDeps {
   exportZip?: (chatKey: string) => { name: string; data: Buffer };
   sessions?: { list(user: WebUser): unknown[]; signOut(user: WebUser, id: string): void };
   /** A chat turn with photos (see ApiDeps.chat). */
-  chat?: (chatKey: string, text: string, forAi?: string, images?: { mediaType: string; data: string }[]) => Promise<ChatReply>;
+  chat?: (chatKey: string, text: string, forAi?: string, images?: { mediaType: string; data: string }[], documents?: DocumentInput[]) => Promise<ChatReply>;
   /** Replies the app can collect by id if its request was lost (shared with the /chat route). */
   replies?: Replies;
   now?: () => Date;
@@ -458,9 +459,23 @@ export function moreRoutes(deps: MoreDeps): Route[] {
           .slice(0, 4)
           .filter((i) => IMAGE_TYPES.includes(String(i.mediaType)) && typeof i.data === 'string' && /^[A-Za-z0-9+/=]+$/.test(i.data))
           .map((i) => ({ mediaType: String(i.mediaType), data: String(i.data) }));
-        if (!images.length) throw new HttpError(400, 'No photo');
+        // PDFs too (a card statement, a bill), read by the AI like a file sent in Telegram.
+        const documents: DocumentInput[] = [];
+        for (const d of (Array.isArray(body.documents) ? (body.documents as { name?: unknown; data?: unknown }[]) : []).slice(0, 2)) {
+          if (typeof d.data !== 'string' || !/^[A-Za-z0-9+/=]+$/.test(d.data)) continue;
+          const name = String(d.name ?? 'document.pdf').replace(/[^\p{L}\p{N} ._()-]/gu, '').slice(0, 100) || 'document.pdf';
+          const buf = Buffer.from(d.data, 'base64');
+          if (buf.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(400, 'Only PDF files');
+          if (pdfLocked(buf)) throw new HttpError(400, lockedPdf(name));
+          documents.push({ name, mediaType: 'application/pdf', data: d.data });
+        }
+        if (!images.length && !documents.length) throw new HttpError(400, 'No photo');
         const chat = deps.chat;
-        return { json: await (deps.replies ?? sharedReplies).keep(user.chatKey, replyId(body.id), () => chat(user.chatKey, String(body.text ?? '').slice(0, 4000), undefined, images)) };
+        return {
+          json: await (deps.replies ?? sharedReplies).keep(user.chatKey, replyId(body.id), () =>
+            documents.length ? chat(user.chatKey, String(body.text ?? '').slice(0, 4000), undefined, images, documents) : chat(user.chatKey, String(body.text ?? '').slice(0, 4000), undefined, images),
+          ),
+        };
       },
     },
   ];

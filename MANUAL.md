@@ -44,7 +44,7 @@ In Telegram, tap the **/** button for the command menu. Send `/help` for a short
 | **A payment / transfer slip** | It reads it and logs the spending (see [Money](#9-money-spending-and-budgets)). Several slips at once are fine. |
 | **Any other photo** | It describes it, reads text in it, or translates it (e.g. a Japanese sign or menu). |
 | **A voice note** (Thai, English, Japanese…) | It transcribes and translates it, then replies. Any to-dos or reminders you mention are created. |
-| **A file**: PDF, Word (.docx) or text | It reads it, so you can ask about it ("what's the total on this invoice?"). Up to about 15 MB. |
+| **A file**: PDF, Word (.docx) or text | It reads it, so you can ask about it ("what's the total on this invoice?"). Up to about 15 MB. A password-protected PDF (most bank e-statements) can't be opened: send screenshots of its pages, or a copy saved without the password. |
 | **Your location** | It becomes your weather city, and it can find places near you. |
 
 Examples:
@@ -291,7 +291,10 @@ Send `/brief` to get the morning briefing any time.
   - the reference number
 - **Duplicates are skipped:** a slip sent twice, or an email about a payment already logged, isn't counted again.
   Identical rows in one slip set or statement (say, five ฿3,000 top-ups on one day) are separate purchases and are all logged; sending the same statement again adds nothing new.
-- **Card statements:** it uses each row's transaction date, not the posting date, and reads the year 69 as 2569 = 2026.
+- **Card statements** (a photo or a PDF): it logs every purchase on it, using each row's transaction date (not the posting date) and reading the year 69 as 2569 = 2026.
+  Purchases already logged from a slip or card alert are recognised (same amount, a day either side, same shop or card) and skipped; if the earlier entry didn't say which card, the statement fills it in.
+  Payment rows (PAYMENT, ชำระเงิน) are skipped, since the bill payment is logged from your bank slip; fees and interest go under fees.
+- **Your slips and statements are kept** on the NAS (`data/receipts/`) with the transactions read from them. A 📎 on a transaction in the app's Money screen opens its slip or statement, and Runa can look at it again ("check #34 against its slip"). A file is deleted when the last transaction read from it is deleted. Photos you send for anything else (food, signs) aren't kept.
 - **Co-pay schemes** (ไทยช่วยไทย 60/40 and similar): it logs what you paid and notes how much the scheme paid for you.
 - **Just tell it:** "haircut 350", "paid the electricity bill 1,240", "salary came in, 45,000".
 - **Unclear transfers:** it logs a transfer to a person or company and asks what it was for. Answer ("that was rent") and it fixes the category.
@@ -833,7 +836,7 @@ you said on either side, and coming back to the app adds what was said in Telegr
 conversation she remembers (the last 20 to 40 messages, or since `/new`); commands like `/water` and messages she sends
 on her own (reminders, briefings) stay in Telegram only. Telegram can't show your app messages as yours (a bot can't
 post as you), so Runa posts a copy of each app exchange there ("📱 From the app", your message and her answer) without
-a sound or vibration. Turn it off in Settings → The app → "Copy app chats to Telegram". 📷 sends photos (food, slips, labels), up to 4 at a time. If the connection drops while she's
+a sound or vibration. Turn it off in Settings → The app → "Copy app chats to Telegram". 📷 sends photos (food, slips, labels) or PDFs (a card statement, a bill; up to 10 MB), up to 4 at a time. If the connection drops while she's
 answering (the phone switched apps, the Wi-Fi changed), the app fetches her answer once it's back. If the message never
 got through, it goes back in the box to send again.
 

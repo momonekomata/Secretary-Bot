@@ -45,6 +45,15 @@ async function collect(id) {
 /** The same conversation, for comparing: who said what, in order. */
 const sig = (turns) => JSON.stringify(turns.map((h) => [h.role, h.text]));
 
+/** A file's bytes as base64 (for a PDF sent as it is). */
+const base64 = (file) =>
+  new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1] ?? '');
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+
 /** Shrinks a photo to at most `max` px (JPEG) before sending: smaller uploads, same reading for the AI. */
 export async function shrink(file, max = 1600) {
   const bmp = await createImageBitmap(file);
@@ -67,7 +76,7 @@ export function chatPanel(el, { first = null, history = [], photos = false, plac
       <div class="msgs" aria-live="polite">${drawHistory(history)}${first ? bubble('bot', first.text, first.pictures, [], first.mood) : ''}</div>
       <div class="attached" hidden></div>
       <form class="composer">
-        ${photos ? `<label class="icon-btn" title="${esc(T('addPhoto'))}"><input type="file" accept="image/*" multiple hidden><span aria-hidden="true">📷</span><span class="sr">${esc(T('addPhoto'))}</span></label>` : ''}
+        ${photos ? `<label class="icon-btn" title="${esc(T('addPhoto'))}"><input type="file" accept="image/*,application/pdf,.pdf" multiple hidden><span aria-hidden="true">📷</span><span class="sr">${esc(T('addPhoto'))}</span></label>` : ''}
         <textarea rows="1" name="text" placeholder="${esc(placeholder || T('typeMessage'))}" aria-label="${esc(T('typeMessage'))}"></textarea>
         <button class="btn" type="submit" aria-label="${esc(T('send'))}">➤</button>
       </form>
@@ -88,7 +97,7 @@ export function chatPanel(el, { first = null, history = [], photos = false, plac
   msgs.lastElementChild?.scrollIntoView({ block: 'end' });
   const drawAttached = () => {
     attached.hidden = !pending.length;
-    attached.innerHTML = pending.map((p, i) => `<span class="thumb"><img alt="" src="${esc(p.url)}"><button type="button" data-rm="${i}" aria-label="${esc(T('delete'))}">✕</button></span>`).join('');
+    attached.innerHTML = pending.map((p, i) => `<span class="thumb">${p.pdf ? `<span class="pdf-chip">📄 ${esc(p.pdf.name)}</span>` : `<img alt="" src="${esc(p.url)}">`}<button type="button" data-rm="${i}" aria-label="${esc(T('delete'))}">✕</button></span>`).join('');
     attached.querySelectorAll('[data-rm]').forEach((b) =>
       b.addEventListener('click', () => {
         pending.splice(Number(b.dataset.rm), 1);
@@ -98,6 +107,11 @@ export function chatPanel(el, { first = null, history = [], photos = false, plac
   };
   form.querySelector('input[type=file]')?.addEventListener('change', async (e) => {
     for (const f of [...e.target.files].slice(0, 4 - pending.length)) {
+      if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
+        if (f.size > 10_000_000) toast(T('pdfTooBig'));
+        else pending.push({ pdf: { name: f.name, data: await base64(f) } });
+        continue;
+      }
       try {
         pending.push(await shrink(f));
       } catch {
@@ -126,7 +140,9 @@ export function chatPanel(el, { first = null, history = [], photos = false, plac
     box.style.height = 'auto';
     pending = [];
     drawAttached();
-    add('me', text, [], photosOut.map((p) => p.url));
+    const pdfs = photosOut.filter((p) => p.pdf).map((p) => p.pdf);
+    const photos = photosOut.filter((p) => !p.pdf);
+    add('me', [...pdfs.map((p) => `📄 ${p.name}`), text].filter(Boolean).join('\n'), [], photos.map((p) => p.url));
     const mine = msgs.lastElementChild;
     msgs.insertAdjacentHTML('beforeend', bubble('bot', '…'));
     const typing = msgs.lastElementChild;
@@ -139,7 +155,7 @@ export function chatPanel(el, { first = null, history = [], photos = false, plac
       let r;
       try {
         r = photosOut.length
-          ? await api('/chat/photo', { method: 'POST', body: { id, text, images: photosOut.map((p) => p.image) } })
+          ? await api('/chat/photo', { method: 'POST', body: { id, text, images: photos.map((p) => p.image), documents: pdfs } })
           : await api('/chat', { method: 'POST', body: { id, text } });
       } catch (err) {
         if (err.status !== 0) throw err;

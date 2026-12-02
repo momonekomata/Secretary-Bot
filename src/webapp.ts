@@ -255,7 +255,7 @@ export class WebApp {
       'Referrer-Policy': 'no-referrer',
       // Telegram Web and Desktop open Mini Apps in a frame on telegram.org.
       'Content-Security-Policy':
-        "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org",
+        "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self' blob:; connect-src 'self'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org",
       ...extra,
     };
   }
