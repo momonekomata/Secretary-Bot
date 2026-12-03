@@ -1,7 +1,7 @@
 import type { Config, Effort } from './config';
 import { FILE_ASK, type DocumentInput } from './documents';
 import type { KeptFile } from './receipts';
-import { correctTotals } from './totals';
+import { correctTotalsWithAi } from './totals';
 import type { Google } from './google';
 import type { ImageInput, Provider, ToolSpec } from './llm/types';
 import { characterPrompt, isBirthday, type Character } from './character';
@@ -529,7 +529,7 @@ export class Agent {
     else this.moods.delete(chatKey); // never a mood left over from an earlier reply
     if (!reply) reply = t('Hmm, I got lost in thought there. Could you ask again?', 'อืม คิดเพลินจนหลุดไปเลย ช่วยถามอีกครั้งได้ไหม');
     // A listed total that doesn't add up gets a correction (stored too, so the wrong number isn't repeated).
-    reply = correctTotals(reply);
+    reply = await correctTotalsWithAi(reply, (instructions, data) => this.extract(instructions, data, 'check'));
     const attached = [
       input.images?.length ? `[sent ${input.images.length} photo(s)]` : '',
       ...(input.fileNames ?? []).map((n) => `[sent file ${n}]`),
