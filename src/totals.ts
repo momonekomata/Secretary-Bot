@@ -86,15 +86,82 @@ export function checkTotals(text: string): TotalCheck[] {
   return wrong;
 }
 
-/** The reply with a correction under each wrong total, or unchanged. */
+/** The correction lines for wrong totals. */
+function notes(wrong: TotalCheck[]): string {
+  return wrong
+    .map((w) =>
+      t(
+        `🧮 Correction: the ${w.count} amounts listed add up to ${baht(w.listed)}, not ${baht(w.claimed)}.`,
+        `🧮 แก้ยอด: ${w.count} รายการที่ระบุรวมกันได้ ${baht(w.listed)} ไม่ใช่ ${baht(w.claimed)}`,
+      ),
+    )
+    .join('\n');
+}
+
+/** The reply with a correction under each wrong total, or unchanged (the pattern check alone). */
 export function correctTotals(text: string): string {
   const wrong = checkTotals(text);
-  if (!wrong.length) return text;
-  const notes = wrong.map((w) =>
-    t(
-      `🧮 Correction: the ${w.count} amounts listed add up to ${baht(w.listed)}, not ${baht(w.claimed)}.`,
-      `🧮 แก้ยอด: ${w.count} รายการที่ระบุรวมกันได้ ${baht(w.listed)} ไม่ใช่ ${baht(w.claimed)}`,
-    ),
-  );
-  return `${text}\n\n${notes.join('\n')}`;
+  return wrong.length ? `${text}\n\n${notes(wrong)}` : text;
+}
+
+/**
+ * Asked of the AI when the pattern check suspects a total: which amounts each stated total is the sum of. The AI reads
+ * the context (subtotals, breakdowns, averages, figures quoted from a document); the adding up is done here, exactly,
+ * because models add long lists badly.
+ */
+export const TOTALS_PROMPT =
+  'You check sums in a reply an assistant wrote. Find every amount in it presented as the sum of other amounts listed in the same reply ' +
+  '(a total, subtotal, "in all", รวม, ทั้งหมด, ยอดรวม). For each, give the amounts it adds up, as written in the reply: refunds, discounts and payments that reduce it as negative numbers, ' +
+  'an item "x N" or "× N" as its amount times N. A grand total of subtotals lists the subtotals. Leave out figures that are not a sum of amounts listed in the reply: ' +
+  'averages, per-month or per-year figures, balances, limits, and totals quoted from a statement or document whose parts are not all listed. Do not add anything up yourself. ' +
+  'Output only JSON: {"totals":[{"total":<number>,"parts":[<numbers>],"what":"<a few words>"}]}, or {"totals":[]}.';
+
+export interface TotalParts {
+  total: number;
+  parts: number[];
+}
+
+/** The AI's answer, or null when it isn't the JSON asked for. */
+export function parseTotals(raw: string): TotalParts[] | null {
+  const from = raw.indexOf('{');
+  const to = raw.lastIndexOf('}');
+  if (from < 0 || to <= from) return null;
+  try {
+    const list = (JSON.parse(raw.slice(from, to + 1)) as { totals?: unknown }).totals;
+    if (!Array.isArray(list)) return null;
+    const num = (v: unknown) => (typeof v === 'number' ? v : Number(String(v ?? '').replace(/[,฿\s]/g, '')));
+    return list
+      .map((x) => ({ total: num((x as TotalParts).total), parts: Array.isArray((x as TotalParts).parts) ? (x as TotalParts).parts.map(num) : [] }))
+      .filter((x) => Number.isFinite(x.total) && x.parts.length >= 2 && x.parts.every(Number.isFinite));
+  } catch {
+    return null;
+  }
+}
+
+/** Totals whose parts don't add up to them (exact sums). */
+export function wrongParts(groups: TotalParts[]): TotalCheck[] {
+  const sum = (xs: number[]) => Math.round(xs.reduce((a, b) => a + b, 0) * 100) / 100;
+  return groups.filter((g) => Math.abs(sum(g.parts) - g.total) > 0.5).map((g) => ({ count: g.parts.length, listed: sum(g.parts), claimed: g.total }));
+}
+
+/**
+ * The reply with a correction under each wrong total. Only when the pattern check suspects one, the AI reads which
+ * amounts each total adds up (it understands the context the pattern check can't) and the sums are done here. If the AI
+ * can't answer (an error, a time-out, a spending cap), the pattern check's finding stands.
+ */
+export async function correctTotalsWithAi(text: string, ask: (instructions: string, data: string) => Promise<string>, timeoutMs = 20_000): Promise<string> {
+  const suspects = checkTotals(text);
+  if (!suspects.length) return text;
+  let wrong = suspects;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const raw = await Promise.race([ask(TOTALS_PROMPT, text), new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('timed out')), timeoutMs)))]);
+    const groups = parseTotals(raw);
+    if (groups) wrong = wrongParts(groups);
+  } catch {
+    // Keep the pattern check's finding.
+  } finally {
+    clearTimeout(timer);
+  }
+  return wrong.length ? `${text}\n\n${notes(wrong)}` : text;
 }

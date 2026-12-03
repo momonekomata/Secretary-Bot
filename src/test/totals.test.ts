@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Agent } from '../agent';
 import { Store } from '../store';
-import { checkTotals, correctTotals } from '../totals';
+import { checkTotals, correctTotals, correctTotalsWithAi, parseTotals } from '../totals';
 import { echoProvider, NOW, testConfig } from './helpers';
 
 /** Made-up shops and amounts only. */
@@ -79,5 +79,35 @@ describe('totals in replies', () => {
     const reply = await agent.reply({ chatKey: 'telegram:1', text: 'how much at the game store?' });
     expect(reply).toContain('฿2,800, not ฿3,300');
     expect(store.history('telegram:1').at(-1)!.text).toContain('฿2,800, not ฿3,300');
+  });
+});
+
+describe('the AI reads which amounts a total adds up; the sums are exact', () => {
+  // The pattern check alone gets this wrong: the second line is a breakdown, not an item.
+  const reply = ['• Shop A ฿100', '• Shop B ฿200', '• Shop C ฿300 (paid ฿250 + ฿50 tip)', 'รวม ฿650'].join('\n');
+
+  it('asks only when the pattern check suspects a total, and drops the correction when the parts add up', async () => {
+    expect(checkTotals(reply)).toHaveLength(1);
+    const asked: string[] = [];
+    const ok = async (_i: string, data: string) => (asked.push(data), '```json\n{"totals":[{"total":650,"parts":[100,200,300,50],"what":"spent today"}]}\n```');
+    expect(await correctTotalsWithAi(reply, ok)).toBe(reply);
+    expect(asked).toEqual([reply]);
+    // Nothing suspected: no AI call.
+    expect(await correctTotalsWithAi('• ฿100\n• ฿200\n• ฿300\nTotal ฿600', ok)).toBe('• ฿100\n• ฿200\n• ฿300\nTotal ฿600');
+    expect(asked).toHaveLength(1);
+  });
+
+  it('corrects with the exact sum of the parts the AI found', async () => {
+    const wrong = async () => '{"totals":[{"total":650,"parts":[100,200,300],"what":"spent today"}]}';
+    expect(await correctTotalsWithAi(reply, wrong)).toContain('🧮 Correction: the 3 amounts listed add up to ฿600, not ฿650.');
+  });
+
+  it('keeps the pattern check\'s finding when the AI fails, times out or answers something else', async () => {
+    const fails = async () => Promise.reject(new Error('cap'));
+    const slow = () => new Promise<string>(() => undefined);
+    const chatty = async () => 'The total looks fine to me!';
+    for (const ask of [fails, chatty]) expect(await correctTotalsWithAi(reply, ask)).toContain('🧮 Correction');
+    expect(await correctTotalsWithAi(reply, slow, 20)).toContain('🧮 Correction');
+    expect(parseTotals('{"totals":[{"total":"1,000","parts":["600","400"]},{"total":5,"parts":[5]}]}')).toEqual([{ total: 1000, parts: [600, 400] }]);
   });
 });
