@@ -111,8 +111,11 @@ describe('food database tools', () => {
     expect((await runTool('food_db_search', { query: 'โยเกิร์ด' }, ctx)).content).toContain('โยเกิร์ต รสสตรอว์เบอร์รี'); // misspelt, first three quarters match
     expect((await runTool('food_db_search', { query: 'โยเกิร์ต' }, ctx)).content).not.toContain('Partial');
     const none = (await runTool('food_db_search', { query: 'orange juice' }, ctx)).content;
-    expect(none).toContain('Nothing in the personal food database matches "orange juice". The user\'s most-logged foods');
-    expect(none).toContain('Test Potato Chips');
+    expect(none).toContain('Nothing in the personal food database matches "orange juice". Every saved food is listed below');
+    // Names only, every saved food, most logged first.
+    expect((await runTool('food_db_search', { query: `#${id}` }, ctx)).content).toMatch(/^#\d+ Test Potato Chips \(TestBrand\) · 1 pack \(48 g\): 250 kcal/);
+    expect((await runTool('food_db_search', { query: '#9999' }, ctx)).content).toContain('No food #9999');
+    expect(none.split('\n').slice(1)).toEqual([`#${id} Test Potato Chips (TestBrand)`, expect.stringMatching(/^#\d+ My protein shake$/), expect.stringMatching(/^#\d+ โยเกิร์ต รสสตรอว์เบอร์รี \(FarmCo\)$/)]);
   });
 });
 
