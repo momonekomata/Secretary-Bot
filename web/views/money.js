@@ -52,6 +52,26 @@ function cardForm(c) {
     <div class="row" style="gap:6px;margin-top:6px"><button class="btn" type="submit">${esc(T('save'))}</button>${c.info ? `<button class="btn ghost" type="button" data-forget="${esc(c.name)}">${esc(T('forgetDates'))}</button>` : ''}</div></form>`;
 }
 
+/** The entries behind a card's totals (tap the card's name): grouped by statement, newest first. */
+function cardEntriesList(c) {
+  const label = { statement: () => T('cardOnStatement', { d: short(c.bill.closed) }), next: () => T('cardNextList'), payments: () => T('cardPaymentsList', { d: short(c.bill.closed) }), since: () => T('cardSinceList', { d: short(c.since) }) };
+  const groups = (c.entries ?? [])
+    .filter((g) => g.key !== 'payments' || g.items.length)
+    .map((g) => {
+      const total = g.items.reduce((n, x) => n + x.amount, 0);
+      const rows = g.items.map(
+        (x) => `<li><span class="grow">${esc(x.payee)}<br><span class="muted small">${esc(dayLabel(x.day))} · #${x.id}${x.orig ? ` · ${esc(num(x.orig.amount, { maximumFractionDigits: 2 }))} ${esc(x.orig.currency)}` : ''}${x.note ? ` · ${esc(x.note)}` : ''}</span></span>
+          <span class="time">${x.amount < 0 ? '−' : ''}${baht(Math.abs(x.amount))}</span>${x.doc ? `<button class="icon-del" type="button" data-doc="${x.id}" aria-label="${esc(T('viewSlip'))}" title="${esc(T('viewSlip'))}">📎</button>` : ''}</li>`,
+      );
+      return `<p class="small" style="margin:8px 0 2px"><strong>${esc(label[g.key]())}</strong> <span class="muted">· ${g.items.length} · ${total < 0 ? '−' : ''}${baht(Math.abs(Math.round(total * 100) / 100))}</span></p>
+        ${rows.length ? `<ul class="list compact">${rows.join('')}</ul>` : `<p class="small muted" style="margin:0">${esc(T('nothingLogged'))}</p>`}`;
+    });
+  return `<div class="card-entries" data-entries="${esc(c.name)}" hidden style="flex-basis:100%">${groups.join('')}</div>`;
+}
+
+/** A card's name: tap it to show or hide the entries behind its totals. */
+const cardName = (c) => `<button class="name-btn" type="button" data-cardlist="${esc(c.name)}" aria-expanded="false"><strong>💳 ${esc(c.name)}</strong> <span class="muted small" aria-hidden="true">▾</span></button>`;
+
 /** What's on each credit card (this month's view only): the latest statement and its due date when the card's days are set. */
 function cardsCard(d, today) {
   if (!d.cards.length) return '';
@@ -59,12 +79,12 @@ function cardsCard(d, today) {
     const dates = `<button class="chip" type="button" data-dates="${esc(c.name)}">🗓️ ${esc(c.info ? T('cardDatesShort', { s: c.info.statementDay, d: c.info.dueDay }) : T('setDueDates'))}</button>`;
     if (c.bill) {
       const b = c.bill;
-      return `<li style="flex-wrap:wrap"><span class="grow"><strong>💳 ${esc(c.name)}</strong><br>
+      return `<li style="flex-wrap:wrap"><span class="grow">${cardName(c)}<br>
         <span class="small">${esc(T('statementTo', { d: short(b.closed), n: b.count }))}</span> ${billStatus(c, today)}<br>
         <span class="muted small">${esc(T('nextStatement', { n: baht(b.next), c: b.nextCount }))}</span><br>${dates}</span>
-        <span class="time">${baht(b.amount)}</span>${cardForm(c)}</li>`;
+        <span class="time">${baht(b.amount)}</span>${cardEntriesList(c)}${cardForm(c)}</li>`;
     }
-    return `<li style="flex-wrap:wrap"><span class="grow"><strong>💳 ${esc(c.name)}</strong><br><span class="muted small">${esc(T('cardSince', { d: short(c.since), n: c.count }))} · ${esc(c.lastPayment ? T('cardLastPaid', { n: baht(c.lastPayment.amount), d: short(c.lastPayment.day) }) : T('cardNoPayment'))}</span><br>${dates}</span><span class="time">${baht(c.spent)}</span>${cardForm(c)}</li>`;
+    return `<li style="flex-wrap:wrap"><span class="grow">${cardName(c)}<br><span class="muted small">${esc(T('cardSince', { d: short(c.since), n: c.count }))} · ${esc(c.lastPayment ? T('cardLastPaid', { n: baht(c.lastPayment.amount), d: short(c.lastPayment.day) }) : T('cardNoPayment'))}</span><br>${dates}</span><span class="time">${baht(c.spent)}</span>${cardEntriesList(c)}${cardForm(c)}</li>`;
   });
   return `<section class="card"><h2>💳 ${esc(T('onCards'))}</h2><p class="small muted" style="margin:0">${esc(T('onCardsHint'))}</p><ul class="list">${rows.join('')}</ul></section>`;
 }
@@ -405,6 +425,14 @@ export async function render(el, ctx, back = 0, filter = '') {
       await api(`/money/${s.dataset.loanof}`, { method: 'PUT', body: { loan: s.value } });
       toast(T('saved'));
       await render(el, ctx, back, filter);
+    }),
+  );
+  el.querySelectorAll('[data-cardlist]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const list = [...el.querySelectorAll('.card-entries')].find((x) => x.dataset.entries === b.dataset.cardlist);
+      list.hidden = !list.hidden;
+      b.setAttribute('aria-expanded', String(!list.hidden));
+      b.querySelector('[aria-hidden]').textContent = list.hidden ? '▾' : '▴';
     }),
   );
   el.querySelectorAll('[data-dates]').forEach((b) =>
