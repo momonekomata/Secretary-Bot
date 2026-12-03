@@ -98,6 +98,19 @@ describe('Secretary (shared message handling)', () => {
     const noKey = new Secretary(cfg, store, agent, briefings, null, async () => '');
     expect((await noKey.handle(msg({ audio: { mimeType: 'audio/ogg', data: 'A' } })))!.text).toMatch(/GEMINI_API_KEY/);
   });
+
+  it('acts on a statement PDF sent without a message instead of asking what to do with it', async () => {
+    const { cfg, store, agent, briefings, echo } = setup();
+    const s = new Secretary(cfg, store, agent, briefings, null, async () => '');
+    await s.handle(msg({ file: { name: 'statement.pdf', mime: 'application/pdf', data: Buffer.from('%PDF-1.4 made-up') } }));
+    const ask = echo.requests.at(-1)!.userText;
+    expect(ask).toContain('without asking first');
+    expect(ask).toContain('checked with statement_check');
+    expect(ask).not.toContain('then ask what I want');
+    // A caption is the message.
+    await s.handle(msg({ text: 'just keep this', file: { name: 'statement.pdf', mime: 'application/pdf', data: Buffer.from('%PDF-1.4 made-up') } }));
+    expect(echo.requests.at(-1)!.userText).toBe('just keep this');
+  });
 });
 
 describe('scheduler', () => {

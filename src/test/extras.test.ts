@@ -268,7 +268,7 @@ describe('files and locations', () => {
     const r = await s.handle({ platform: 'telegram', chatKey: 'telegram:1', userId: '1', text: '', file: { name: 'deal.docx', mime: '', data: DOCX } });
     expect(r!.text).toBe('It is a contract.');
     expect(echo.requests[0].userText).toContain('Price: 5 & 6');
-    expect(store.history('telegram:1')[0].text).toMatch(/^\[sent file deal\.docx\] I sent you this file/);
+    expect(store.history('telegram:1')[0].text).toBe('[sent file deal.docx]');
     expect(store.history('telegram:1')[0].text).not.toContain('Price');
 
     const pdf = await s.handle({ platform: 'telegram', chatKey: 'telegram:1', userId: '1', text: 'total?', file: { name: 'bill.pdf', mime: 'application/pdf', data: Buffer.from('%PDF') } });
