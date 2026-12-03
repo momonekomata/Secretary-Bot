@@ -213,3 +213,18 @@ describe('models', () => {
     expect(costOf({ model: 'x', input: 0, output: 0, cacheRead: 1_000_000, webSearches: 2 }, info)).toBeCloseTo(0.22, 6);
   });
 });
+
+describe('A photo or file sent without a message', () => {
+  it('tells the model to log a slip or statement and check it without asking, and leaves a caption as it is', async () => {
+    const { provider, requests } = echoProvider('ok');
+    const agent = new Agent(testConfig(), new Store(null), { gemini: provider }, null, () => NOW);
+    const image = { mediaType: 'image/png' as const, data: 'aGk=' };
+    await agent.reply({ chatKey: 'telegram:1', text: '', images: [image] });
+    expect(requests[0].userText).toContain('without a message');
+    expect(requests[0].userText).toContain('checked with statement_check');
+    await agent.reply({ chatKey: 'telegram:1', text: 'log this and check it', images: [image] });
+    expect(requests[1].userText).toBe('log this and check it');
+    await agent.reply({ chatKey: 'telegram:1', text: 'hello' });
+    expect(requests[2].userText).toBe('hello');
+  });
+});
