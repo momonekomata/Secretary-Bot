@@ -398,6 +398,11 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
 - **Checking the bill:** when a card bill payment is logged, Runa compares it with the purchases logged on that card since
   the payment before. A difference can be fine (purchases after the statement date, interest or fees) or mean something
   wasn't logged.
+- **Other currencies:** a purchase in dollars (or any other currency) paid by card, bank or e-wallet ("paid $4.50 with
+  my KTC card") is logged in baht at the day's reference rate, with the dollars shown beside it, so it counts on the card
+  and in your budget. The bank's own rate and fees differ a little: when you send the statement, its real baht amount
+  replaces the estimate. Cash spent abroad stays in its own currency. For an older entry still in dollars, tell Runa
+  "convert #12 to baht" (today's rate) or "#12 was ฿155".
 - Cards are matched by their last 4 digits (or the issuer's name when there are none), so "KTC x1234" and
   "KTC VISA ****1234" are the same card.
 - Fix one with `/budget paid 12 cash`, `/budget paid 12 card UOB x5678`, by telling Runa, or in the app.
@@ -411,7 +416,7 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
     statement day). Purchases made after the statement closed go on the next one, so they no longer show as a mismatch.
   - `/budget`, `/budget cards` and the app show each card's latest statement (amount, due date, paid or not) and what's
     on the next one so far.
-  - **Ask about a card's bill** ("is my KTC bill paid?", "how much do I owe on Homepro?"): Runa looks up the card's last
+  - **Ask about a card's bill** ("is my KTC bill paid?", "how much do I owe on my store card?"): Runa looks up the card's last
     two statements, the payments logged against each and what's left in one step, so the answer comes quickly.
   - A day past the end of the month counts as the last day (the 31st in February is the 28th or 29th).
 

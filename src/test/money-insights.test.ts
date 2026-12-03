@@ -6,6 +6,7 @@ import { findSubscriptions, monthEndSummary, monthSummary, newSubscriptionNotes,
 import { budgetAlerts, cardDueReminders, report } from '../money';
 import { Store } from '../store';
 import { runTool } from '../tools';
+import { Fx } from '../fx';
 import { echoProvider, NOW, testConfig } from './helpers';
 
 /** Made-up cards, shops and amounts only. NOW is 2026-11-07 17:00 in Bangkok. */
@@ -228,5 +229,71 @@ describe('card_status: a card\'s bills in one call', () => {
     const all = (await tool('card_status', { card: '' })).content;
     expect(all).toContain('Other x2222:\n  Statement and due days not saved');
     expect((await tool('card_status', { card: 'nope' })).content).toContain('No card matching "nope"');
+  });
+});
+
+describe('charges in another currency', () => {
+  const rates = (thb: number | null, calls: string[] = []) => {
+    return new Fx(async (url) => {
+      calls.push(url);
+      if (thb === null) return new Response('down', { status: 503 });
+      return url.includes('frankfurter') ? Response.json({ amount: 1, base: 'USD', date: '2026-11-07', rates: { THB: thb } }) : Response.json({ result: 'success', rates: { THB: thb } });
+    }, () => '2026-11-07');
+  };
+
+  it('logs a card charge in dollars in baht, so it counts on the card, and keeps the dollars beside it', async () => {
+    const { store } = setup();
+    const fx = rates(34.055);
+    const tool = (name: string, input: unknown) => runTool(name, input, { chatKey: chat, store, cfg: testConfig(), google: null, now: () => NOW, fx });
+    const item = (o: Record<string, unknown>) => ({ date: '2026-11-07', time: '10:40', amount: 4.5, currency: 'USD', category: 'subscriptions', payee: 'Fan site', account: '', ref: '', note: '', discount: 0, paid_with: 'card', card: 'Bank Card x4321', loan: '', interest: 0, from_file: 0, to_account: '', balance_after: -1, ...o });
+    const res = (await tool('money_log', { source: 'chat', items: [item({})] })).content;
+    expect(res).toContain('฿153.25 (4.5 USD)');
+    expect(res).toContain("today's reference rate 34.055 THB/USD");
+    const [t] = store.money(chat);
+    expect(t).toMatchObject({ amount: 153.25, orig: { amount: 4.5, currency: 'USD', rate: 34.055 } });
+    expect(t.currency).toBeUndefined();
+    expect((await tool('card_status', { card: 'x4321' })).content).toContain('Purchases logged since');
+    expect((await tool('card_status', { card: 'x4321' })).content).toContain('฿153.25 (1)');
+
+    // Cash abroad stays in its own currency.
+    await tool('money_log', { source: 'chat', items: [item({ paid_with: 'cash', card: '', amount: 5, payee: 'Street food' })] });
+    expect(store.money(chat)[1]).toMatchObject({ amount: 5, currency: 'USD' });
+
+    // The statement shows the real baht: it matches the estimate and replaces it.
+    const check = (
+      await tool('statement_check', { kind: 'card', name: 'Bank Card x4321', from: '2026-10-08', to: '2026-11-07', rows: [{ date: '2026-11-07', amount: 157.8, payee: 'FAN SITE', credit: false }], total: 157.8, due_date: '2026-11-25', minimum: 0, closing_balance: -1 })
+    ).content;
+    expect(check).toContain('Every row on the statement is logged.');
+    expect(check).toContain('฿153.25 estimated, now ฿157.80 as on the statement');
+    expect(store.money(chat)[0]).toMatchObject({ amount: 157.8, orig: { amount: 4.5, currency: 'USD', rate: 35.0667 } });
+  });
+
+  it('keeps the currency when no rate can be fetched, and converts it later with money_edit', async () => {
+    const { store } = setup();
+    const calls: string[] = [];
+    let fx = rates(null, calls);
+    const tool = (name: string, input: unknown) => runTool(name, input, { chatKey: chat, store, cfg: testConfig(), google: null, now: () => NOW, fx });
+    const res = (await tool('money_log', { source: 'chat', items: [{ date: '2026-11-07', time: '10:40', amount: 4.5, currency: 'usd', category: 'subscriptions', payee: 'Fan site', account: '', ref: '', note: '', discount: 0, paid_with: 'card', card: 'Bank Card x4321', loan: '', interest: 0, from_file: 0, to_account: '', balance_after: -1 }] })).content;
+    expect(calls).toHaveLength(2); // both sources tried
+    expect(res).toContain('No exchange rate for USD could be fetched');
+    const id = store.money(chat)[0].id;
+    expect(store.money(chat)[0]).toMatchObject({ amount: 4.5, currency: 'USD' });
+    // The user says what the bank charged.
+    expect((await tool('money_edit', { id, category: '', payee: '', note: '', amount: 0, paid_with: '', card: '', loan: '', interest: 0, account: '', to_account: '', amount_thb: 155 })).content).toContain('฿155 (4.5 USD)');
+    expect(store.money(chat)[0].currency).toBeUndefined();
+    // Or at today's rate.
+    fx = rates(34);
+    await tool('money_edit', { id, category: '', payee: '', note: '', amount: 0, paid_with: '', card: '', loan: '', interest: 0, account: '', to_account: '', amount_thb: -1 });
+    expect(store.money(chat)[0]).toMatchObject({ amount: 153, orig: { amount: 4.5, currency: 'USD', rate: 34 } });
+  });
+
+  it('caches a rate for the day and falls back to the second source', async () => {
+    const calls: string[] = [];
+    const fx = new Fx(async (url) => (calls.push(url), url.includes('frankfurter') ? new Response('x', { status: 500 }) : Response.json({ result: 'success', rates: { THB: 25.1 } })), () => '2026-11-07');
+    expect(await fx.rate('eur')).toBe(25.1);
+    expect(await fx.rate('EUR')).toBe(25.1);
+    expect(calls).toHaveLength(2);
+    expect(await fx.rate('THB')).toBe(1);
+    expect(await fx.rate('dollars')).toBeNull();
   });
 });

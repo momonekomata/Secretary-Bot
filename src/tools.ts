@@ -18,6 +18,7 @@ import { anchorFromStatement, checkStatement, saveCardStatement, type StatementI
 import { budgetAlerts, cardPaymentCheck, cardStatus, cleanCardInfo, cleanPayeeLimit, payeeSpent, periodOf, setPayeeLimit, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, newBatch, sumNumbers, report, scanEmail, scanSummary, txnLine } from './money';
 import { fetchNews, formatNews } from './news';
 import type { City, Store, Txn } from './store';
+import { fx as defaultFx, type Fx } from './fx';
 import { formatTime, localClock, localDay, parseHHMM, REPEATS, type Repeat } from './time';
 import { findLessons, lessonDetail, recordQuiz, saveLesson, today as lessonDay } from './lessons';
 import { cleanMood } from './moods';
@@ -57,6 +58,8 @@ export interface ToolContext {
   hermes?: Hermes | null;
   /** What the AI has cost (estimate), and with `bill` the Google Cloud bill. */
   aiCost?: (bill: boolean) => Promise<string>;
+  /** Exchange rates (injectable for tests). */
+  fx?: Fx;
 }
 
 const obj = (properties: Record<string, unknown>, required: string[] = Object.keys(properties)): ToolSpec['parameters'] => ({
@@ -329,7 +332,7 @@ const MONEY: ToolSpec[] = [
           date: str('YYYY-MM-DD in the Gregorian calendar (Thai slips use the Buddhist year: 2569 or 69 = 2026), or "" for today.'),
           time: str('HH:MM local time, or "".'),
           amount: num('Amount actually paid or received (after any co-pay or discount), positive.'),
-          currency: str('ISO currency code, usually "THB".'),
+          currency: str('ISO currency code, usually "THB". A charge in another currency (e.g. 4.50 USD) paid by card, bank or e-wallet is logged as given: it is converted to baht at today\'s rate, the original kept beside it. Use the baht amount instead when the bank already shows it.'),
           category: oneOf(CATEGORY_KEYS, 'Best-fitting category. Use "own" for moves between the user\'s own accounts, "savings" for savings/investment accounts, "card_payment" for paying a credit card bill.'),
           payee: str('Shop or person paid (or who paid the user), as written.'),
           account: str('Paid from (or into): bank or wallet and the last digits, e.g. "ttb x123-4", or "".'),
@@ -362,6 +365,7 @@ const MONEY: ToolSpec[] = [
       interest: num('For a loan instalment: the interest part; 0 to keep.'),
       account: str('The account it was paid from (or into), e.g. "ttb x1234"; or "".'),
       to_account: str('For a move between the user\'s own accounts: the account it went into; or "".'),
+      amount_thb: num('For an entry kept in another currency: what it cost in baht (it then counts in baht totals, the original kept beside it); -1 to convert at today\'s rate; 0 to keep.'),
     }),
   },
   { name: 'money_remove', description: 'Delete a logged transaction by number.', parameters: obj({ id: int('Transaction number.') }) },
@@ -477,7 +481,7 @@ const MONEY: ToolSpec[] = [
       'Credit cards in one call: per card, its latest statement and the one before (dates, purchases logged, the bank\'s total when a statement was read, payments logged, what is left), ' +
       'what is building up for the next statement, and the latest payments with their numbers. Use it first for anything about a card\'s bill: what is owed, whether it is paid, ' +
       'or the user saying they paid it (then log the payment with money_log only if it isn\'t listed). Quote the figures as given.',
-    parameters: obj({ card: str('A card as the user calls it (e.g. "Homepro", "KTC x1234"), or "" for all cards.') }),
+    parameters: obj({ card: str('A card as the user calls it (e.g. "store card", "KTC x1234"), or "" for all cards.') }),
   },
   {
     name: 'card_dates_set',
@@ -1130,15 +1134,31 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
             continue;
           }
           const str = (k: string) => String(it[k] ?? '').trim();
+          // A charge in another currency to a card, bank account or e-wallet is charged in baht: log the baht amount at
+          // today's reference rate (cash abroad, or an unknown way of paying, stays in its own currency).
+          let cur = str('currency').toUpperCase() || 'THB';
+          let thb = amount;
+          let orig: { amount: number; currency: string; rate: number } | undefined;
+          const charged = ['card', 'bank', 'wallet'].includes(findMethod(str('paid_with')) ?? '') || !!str('card') || str('category') === 'card_payment';
+          if (cur !== 'THB' && charged) {
+            const rate = await (ctx.fx ?? defaultFx).rate(cur);
+            if (rate) {
+              orig = { amount: Math.round(amount * 100) / 100, currency: cur, rate: Math.round(rate * 10000) / 10000 };
+              thb = Math.round(amount * rate * 100) / 100;
+              cur = 'THB';
+            } else lines.push(`No exchange rate for ${cur} could be fetched, so ${amount} ${cur} is kept in ${cur} and doesn't count in baht totals: ask the user what was charged in baht and set it with money_edit (amount_thb).`);
+          }
           const r = logTxn(
             ctx.store,
             ctx.chatKey,
-            { date: str('date'), time: str('time'), amount, currency: str('currency'), category: str('category'), payee: str('payee'), account: str('account'), ref: str('ref'), note: str('note'), discount: Number(it.discount) || 0, source, paidWith: str('paid_with'), card: str('card'), loan: str('loan'), interest: Number(it.interest) || 0, toAccount: str('to_account'), balanceAfter: it.balance_after === undefined || it.balance_after === null || it.balance_after === '' ? -1 : Number(String(it.balance_after).replace(/,/g, '')), doc: keep(Number(it.from_file) || (source === 'slip' && files.length === 1 ? 1 : 0)) },
+            { date: str('date'), time: str('time'), amount: thb, currency: cur, ...(orig ? { orig } : {}), category: str('category'), payee: str('payee'), account: str('account'), ref: str('ref'), note: str('note'), discount: Number(it.discount) || 0, source, paidWith: str('paid_with'), card: str('card'), loan: str('loan'), interest: Number(it.interest) || 0, toAccount: str('to_account'), balanceAfter: it.balance_after === undefined || it.balance_after === null || it.balance_after === '' ? -1 : Number(String(it.balance_after).replace(/,/g, '')), doc: keep(Number(it.from_file) || (source === 'slip' && files.length === 1 ? 1 : 0)) },
             tz,
             now,
             batch,
           );
           lines.push(`${r.duplicate ? 'Already logged' : 'Logged'} ${txnLine(r.txn)}`);
+          if (orig && !r.duplicate)
+            lines.push(`  (${orig.amount} ${orig.currency} at today's reference rate ${orig.rate} THB/${orig.currency}: the bank's own rate and fees differ a little. When the statement or an alert shows the baht charged, set it with money_edit.)`);
           const shown = Number(String(it.balance_after ?? -1).replace(/,/g, ''));
           if (shown >= 0 && r.txn.account && !findAccount(ctx.store.budget(ctx.chatKey).accounts, r.txn.account))
             offers.add(`The slip shows ${r.txn.account} has ฿${shown.toLocaleString('en-US')} left: offer to keep track of this account (account_set).`);
@@ -1173,6 +1193,18 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         if (Number(a.interest) > 0) patch.interest = Math.round(Number(a.interest) * 100) / 100;
         if (s('account')) patch.account = s('account').slice(0, 120);
         if (s('to_account')) patch.toAccount = s('to_account').slice(0, 60);
+        const want = Number(a.amount_thb);
+        if (want > 0 || want === -1) {
+          const old = ctx.store.money(ctx.chatKey).find((x) => x.id === Number(a.id));
+          if (!old) return fail(`No transaction #${a.id}.`);
+          const from = old.currency ? { amount: old.amount, currency: old.currency } : old.orig;
+          if (!from) return fail(`#${a.id} is already in baht: change its amount with amount.`);
+          const rate = want > 0 ? want / from.amount : await (ctx.fx ?? defaultFx).rate(from.currency);
+          if (!rate) return fail(`No exchange rate for ${from.currency} could be fetched: ask the user what was charged in baht.`);
+          patch.amount = Math.round(from.amount * rate * 100) / 100;
+          patch.currency = undefined;
+          patch.orig = { amount: from.amount, currency: from.currency, rate: Math.round(rate * 10000) / 10000 };
+        }
         const t = ctx.store.updateMoney(ctx.chatKey, Number(a.id), patch);
         if (!t) return fail(`No transaction #${a.id}.`);
         if (t.category === 'loan' && (patch.loan || patch.interest)) return ok(`Updated ${txnLine(t)}\n${loanPaymentNote(ctx.store, ctx.chatKey, t, localDay(now, tz))}`);

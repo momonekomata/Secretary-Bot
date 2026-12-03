@@ -64,20 +64,40 @@ export function checkStatement(store: Store, chatKey: string, s: StatementInput)
   const used = new Set<number>();
   const missing: StatementItem[] = [];
   const signed = (i: StatementItem) => (i.credit ? -i.amount : i.amount);
-  const near = (i: StatementItem, l: { txn: Txn; out: number }) => Math.abs(l.out - signed(i)) < 0.005 && Math.abs(dayMs(l.txn.day) - dayMs(i.date)) <= 3 * 86_400_000 && !used.has(l.txn.id);
+  // A charge converted from another currency at an estimated rate matches the bank's baht within 5% (at least ฿2).
+  const close = (l: { txn: Txn; out: number }, want: number) =>
+    l.txn.orig ? Math.sign(l.out) === Math.sign(want) && Math.abs(l.out - want) <= Math.max(2, Math.abs(want) * 0.05) : Math.abs(l.out - want) < 0.005;
+  const near = (i: StatementItem, l: { txn: Txn; out: number }) => close(l, signed(i)) && Math.abs(dayMs(l.txn.day) - dayMs(i.date)) <= 3 * 86_400_000 && !used.has(l.txn.id);
+  const fixed: string[] = [];
+  const lines0: string[] = [];
   for (const i of [...s.items].sort((a, b) => a.date.localeCompare(b.date))) {
     const options = logged.filter((l) => near(i, l));
-    const best = options.find((l) => samePayee(l.txn.payee, i.payee)) ?? options.sort((a, b) => Math.abs(dayMs(a.txn.day) - dayMs(i.date)) - Math.abs(dayMs(b.txn.day) - dayMs(i.date)))[0];
-    if (best) used.add(best.txn.id);
-    else missing.push(i);
+    // An exact amount beats an estimated one.
+    const exact = options.filter((l) => Math.abs(l.out - signed(i)) < 0.005);
+    const pool = exact.length ? exact : options;
+    const best = pool.find((l) => samePayee(l.txn.payee, i.payee)) ?? pool.sort((a, b) => Math.abs(dayMs(a.txn.day) - dayMs(i.date)) - Math.abs(dayMs(b.txn.day) - dayMs(i.date)))[0];
+    if (!best) {
+      missing.push(i);
+      continue;
+    }
+    used.add(best.txn.id);
+    const o = best.txn.orig;
+    if (o && Math.abs(best.out - signed(i)) >= 0.005) {
+      // The statement shows what the bank really charged: it replaces the estimate.
+      const was = best.txn.amount;
+      store.updateMoney(chatKey, best.txn.id, { amount: i.amount, orig: { ...o, rate: Math.round((i.amount / o.amount) * 10000) / 10000 } });
+      best.out = signed(i);
+      fixed.push(`#${best.txn.id} ${o.amount} ${o.currency}: ${baht(was)} estimated, now ${baht(i.amount)} as on the statement`);
+    }
   }
   const inside = logged.filter((l) => l.txn.day >= s.from && l.txn.day <= s.to);
   const extra = inside.filter((l) => !used.has(l.txn.id)).map((l) => l.txn);
   const itemsTotal = round(s.items.reduce((n, i) => n + signed(i), 0));
   const loggedTotal = round(inside.reduce((n, l) => n + l.out, 0));
 
+  if (fixed.length) lines0.push(`Set to what the bank charged (they were converted from another currency at an estimated rate): ${fixed.join('; ')}.`);
   const head = `${s.kind === 'card' ? 'Card' : 'Account'} statement for ${s.name}, ${s.from} to ${s.to}: ${s.items.length} row(s), net ${signedBaht(itemsTotal)}; logged ${used.size + extra.length} matching entr(y/ies), net ${signedBaht(loggedTotal)}.`;
-  const lines = [head];
+  const lines = [head, ...lines0];
   lines.push(
     missing.length
       ? `NOT LOGGED (${missing.length}, net ${signedBaht(round(missing.reduce((n, i) => n + signed(i), 0)))}):\n${missing.map((i) => `- ${i.date} ${i.credit ? '+' : ''}${baht(i.amount)} ${i.payee}`).join('\n')}`

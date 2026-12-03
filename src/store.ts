@@ -86,6 +86,8 @@ export interface Txn {
   amount: number;
   /** Set only when not THB. */
   currency?: string;
+  /** A charge made in another currency and logged in baht: the original amount and the rate used (an estimate until a statement shows the real baht). */
+  orig?: { amount: number; currency: string; rate: number };
   category: string;
   payee: string;
   account?: string;
