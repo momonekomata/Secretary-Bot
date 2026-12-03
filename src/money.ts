@@ -513,6 +513,8 @@ export interface TxnInput {
   time?: string;
   amount: number;
   currency?: string;
+  /** Set when `amount` is baht converted from another currency (see Txn.orig). */
+  orig?: { amount: number; currency: string; rate: number };
   category: string;
   payee: string;
   account?: string;
@@ -607,6 +609,7 @@ export function logTxn(store: Store, chatKey: string, input: TxnInput, timeZone:
     day,
     amount: Math.round(Math.abs(input.amount) * 100) / 100,
     ...(currency !== 'THB' ? { currency } : {}),
+    ...(currency === 'THB' && input.orig ? { orig: input.orig } : {}),
     category,
     payee: clean(input.payee) ?? '?',
     account: clean(input.account),
@@ -653,7 +656,7 @@ export function logTxn(store: Store, chatKey: string, input: TxnInput, timeZone:
 
 export function txnLine(x: Txn): string {
   const sign = flowOf(x.category) === 'in' ? '+' : '';
-  const amount = x.currency ? `${x.amount.toLocaleString('en-US')} ${x.currency}` : baht(x.amount);
+  const amount = x.currency ? `${x.amount.toLocaleString('en-US')} ${x.currency}` : `${baht(x.amount)}${x.orig ? ` (${x.orig.amount.toLocaleString('en-US')} ${x.orig.currency})` : ''}`;
   const extra = [x.discount ? t(`co-pay saved ${baht(x.discount)}`, `ส่วนลดร่วมจ่าย ${baht(x.discount)}`) : '', x.note ?? ''].filter(Boolean).join(', ');
   const m = flowOf(x.category) === 'out' ? methodOf(x) : null;
   const paid = m ? ` ${PAY_METHODS[m].label.split(' ')[0]}${m === 'card' && cardOf(x) ? ` ${cardOf(x)}` : ''}` : '';
