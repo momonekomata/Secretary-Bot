@@ -316,6 +316,47 @@ export function cardBalances(txns: Txn[], infos: CardInfo[] = [], today?: string
   return out.sort((a, b) => b.spent - a.spent);
 }
 
+/** One entry in a card's list (the app shows them under the card). */
+export interface CardEntry {
+  id: number;
+  day: string;
+  payee: string;
+  /** Baht; negative for a refund to the card. */
+  amount: number;
+  /** The amount in another currency it was converted from. */
+  orig?: { amount: number; currency: string };
+  note?: string;
+  doc?: boolean;
+}
+
+/**
+ * The entries behind a card's totals, grouped as the app shows them: with statement and due days, the purchases on the
+ * latest statement, those since (the next statement) and the bill payments since it closed; without, the purchases
+ * since the last bill payment. Newest first.
+ */
+export function cardEntries(txns: Txn[], c: CardBalance): { key: 'statement' | 'next' | 'since' | 'payments'; items: CardEntry[] }[] {
+  const entry = (x: Txn): CardEntry => ({
+    id: x.id,
+    day: x.day,
+    payee: x.payee,
+    amount: x.category === 'refund' || x.category === 'card_payment' ? (x.category === 'refund' ? -x.amount : x.amount) : x.amount,
+    ...(x.orig ? { orig: { amount: x.orig.amount, currency: x.orig.currency } } : {}),
+    ...(x.note ? { note: x.note } : {}),
+    ...(x.doc ? { doc: true } : {}),
+  });
+  const list = (xs: Txn[]) => [...xs].sort((a, b) => b.ts.localeCompare(a.ts)).map(entry);
+  if (c.bill) {
+    const b = c.bill;
+    return [
+      { key: 'statement', items: list(cardSpend(txns, c.name, (x) => x.day >= b.opened && x.day <= b.closed)) },
+      { key: 'next', items: list(cardSpend(txns, c.name, (x) => x.day > b.closed)) },
+      { key: 'payments', items: list(paymentsFor(txns, c.name).filter((x) => x.day > b.closed)) },
+    ];
+  }
+  const paid = c.lastPayment ? paymentsFor(txns, c.name).sort((a, b) => b.ts.localeCompare(a.ts))[0] : undefined;
+  return [{ key: 'since', items: list(cardSpend(txns, c.name, (x) => !paid || x.ts > paid.ts)) }];
+}
+
 /**
  * Checks a card bill payment against what was logged (for the AI to relay). With the card's statement day: against the
  * statement it pays. Without: against the purchases since the payment before, where a difference can be fine

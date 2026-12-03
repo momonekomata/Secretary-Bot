@@ -1165,3 +1165,17 @@ pre.status {
 .list li > form {
   flex-basis: 100%;
 }
+
+/* A card's name on the Money screen: a button that shows the entries behind its totals. */
+.name-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.list.compact li {
+  padding: 6px 0;
+}

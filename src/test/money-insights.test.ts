@@ -3,7 +3,7 @@ import { Agent } from '../agent';
 import { Briefings } from '../briefings';
 import { runCommand } from '../commands';
 import { findSubscriptions, monthEndSummary, monthSummary, newSubscriptionNotes, subscriptionReminders, subscriptionsText } from '../insights';
-import { budgetAlerts, cardDueReminders, report } from '../money';
+import { budgetAlerts, cardBalances, cardDueReminders, cardEntries, report } from '../money';
 import { Store } from '../store';
 import { runTool } from '../tools';
 import { Fx } from '../fx';
@@ -295,5 +295,32 @@ describe('charges in another currency', () => {
     expect(calls).toHaveLength(2);
     expect(await fx.rate('THB')).toBe(1);
     expect(await fx.rate('dollars')).toBeNull();
+  });
+});
+
+describe('the entries behind a card\'s totals (the app lists them under the card)', () => {
+  it('groups them by statement, newest first, with refunds negative and payments apart', async () => {
+    const { store, tool, log } = setup();
+    const card = { paid_with: 'card', card: 'Store Card x9999', time: '' };
+    await tool('card_dates_set', { card: 'Store Card x9999', statement_day: 5, due_day: 25, remind_days_before: 0 });
+    await log({ ...card, date: '2026-10-10', amount: 2000, payee: 'Shop B' });
+    await log({ ...card, date: '2026-10-30', amount: 500, payee: 'Shop C', note: 'gift' });
+    await log({ ...card, date: '2026-10-31', amount: 100, category: 'refund', payee: 'Shop C refund' });
+    await log({ date: '2026-11-06', amount: 1500, category: 'card_payment', payee: 'Card bill', paid_with: 'bank', card: 'Store Card x9999', time: '' });
+    await log({ ...card, date: '2026-11-06', amount: 300, payee: 'Shop D' });
+    await log({ paid_with: 'card', card: 'Other x2222', time: '', date: '2026-11-01', amount: 80, payee: 'Shop E' });
+    const cards = cardBalances(store.money(chat), store.budget(chat).cards, '2026-11-07');
+    const groups = cardEntries(store.money(chat), cards.find((c) => c.name === 'Store Card x9999')!);
+    expect(groups.map((g) => g.key)).toEqual(['statement', 'next', 'payments']);
+    expect(groups[0].items.map((x) => [x.day, x.payee, x.amount])).toEqual([
+      ['2026-10-31', 'Shop C refund', -100],
+      ['2026-10-30', 'Shop C', 500],
+      ['2026-10-10', 'Shop B', 2000],
+    ]);
+    expect(groups[0].items[1].note).toBe('gift');
+    expect(groups[1].items.map((x) => x.payee)).toEqual(['Shop D']);
+    expect(groups[2].items.map((x) => [x.payee, x.amount])).toEqual([['Card bill', 1500]]);
+    const other = cardEntries(store.money(chat), cards.find((c) => c.name === 'Other x2222')!);
+    expect(other).toEqual([{ key: 'since', items: [expect.objectContaining({ payee: 'Shop E', amount: 80 })] }]);
   });
 });
