@@ -102,6 +102,17 @@ describe('food database tools', () => {
     expect((await runTool('food_db_search', { query: 'shake' }, ctx)).content).toMatch(/My protein shake · 1 glass: 180 kcal/);
     expect((await runTool('food_db_search', { query: '' }, ctx)).content.split('\n')[0]).toContain('Test Potato Chips'); // most logged first
     expect((await runTool('food_barcode_lookup', { barcode: '1234567890123' }, ctx)).content).toMatch(/not a valid barcode/);
+
+    // A Thai label name, searched in English or with another spelling.
+    await runTool('food_db_save', { barcode: '', name: 'โยเกิร์ต รสสตรอว์เบอร์รี', brand: 'FarmCo', serving: '1 cup (135 g)', kcal: 120, protein_g: 4, carbs_g: 20, fat_g: 3, source: 'label' }, ctx);
+    const byBrand = (await runTool('food_db_search', { query: 'FarmCo yogurt' }, ctx)).content;
+    expect(byBrand).toContain('Partial matches for "FarmCo yogurt"');
+    expect(byBrand.split('\n')[1]).toContain('โยเกิร์ต รสสตรอว์เบอร์รี (FarmCo)');
+    expect((await runTool('food_db_search', { query: 'โยเกิร์ด' }, ctx)).content).toContain('โยเกิร์ต รสสตรอว์เบอร์รี'); // misspelt, first three quarters match
+    expect((await runTool('food_db_search', { query: 'โยเกิร์ต' }, ctx)).content).not.toContain('Partial');
+    const none = (await runTool('food_db_search', { query: 'orange juice' }, ctx)).content;
+    expect(none).toContain('Nothing in the personal food database matches "orange juice". The user\'s most-logged foods');
+    expect(none).toContain('Test Potato Chips');
   });
 });
 
