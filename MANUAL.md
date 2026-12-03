@@ -419,6 +419,9 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
   - `/budget`, `/budget cards` and the app show each card's latest statement (amount, due date, paid or not) and what's
     on the next one so far. In the app, tap a card's name to see the entries behind those totals (on the statement, on
     the next one, and bill payments since), each with its date, number and 📎 receipt when one was kept.
+  - **Only the total?** If you just have a bill's amount and due date (an app notification, a summary, a pay-later
+    bill), tell Runa or send a picture of it: she saves that bill on the card, which then shows it in the app and gets the
+    usual bill reminder. A card she hasn't seen before gets its statement and due days from that bill.
   - **Ask about a card's bill** ("is my KTC bill paid?", "how much do I owe on my store card?"): Runa looks up the card's last
     two statements, the payments logged against each and what's left in one step, so the answer comes quickly.
   - A day past the end of the month counts as the last day (the 31st in February is the 28th or 29th).

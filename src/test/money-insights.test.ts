@@ -324,3 +324,21 @@ describe('the entries behind a card\'s totals (the app lists them under the card
     expect(other).toEqual([{ key: 'since', items: [expect.objectContaining({ payee: 'Shop E', amount: 80 })] }]);
   });
 });
+
+describe('card_bill_set: a bill saved from its total alone', () => {
+  it('puts a new card on the list with its bill and dates, and uses a known card\'s statement day', async () => {
+    const { store, tool } = setup();
+    expect((await tool('card_bill_set', { card: 'PayLater x5555', total: 2450.5, due_date: '2026-11-25', statement_date: '', minimum: 0 })).content).toContain('no statement day saved');
+    const res = (await tool('card_bill_set', { card: 'PayLater x5555', total: 2450.5, due_date: '2026-11-25', statement_date: '2026-11-01', minimum: 245 })).content;
+    expect(res).toContain('Its statement day (1) and due day (25) are set from it');
+    expect(res).toContain("the bank's statement says ฿2,450.50 (minimum ฿245)");
+    expect(res).toContain('no payment logged yet');
+    const card = cardBalances(store.money(chat), store.budget(chat).cards, '2026-11-07').find((c) => c.name === 'PayLater x5555')!;
+    expect(card.bill).toMatchObject({ closed: '2026-11-01', due: '2026-11-25', stated: { total: 2450.5, minimum: 245 } });
+
+    // A card with its days saved: the statement date can be left out.
+    await tool('card_dates_set', { card: 'Store Card x9999', statement_day: 5, due_day: 25, remind_days_before: 0 });
+    expect((await tool('card_bill_set', { card: 'store card x9999', total: 1000, due_date: '2026-11-25', statement_date: '', minimum: 0 })).content).toContain('Saved: Store Card x9999 statement to 2026-11-05, ฿1,000 due 2026-11-25');
+    expect((await tool('card_bill_set', { card: 'Store Card x9999', total: 1000, due_date: '2026-11-01', statement_date: '2026-11-05', minimum: 0 })).content).toContain('before the due date');
+  });
+});
