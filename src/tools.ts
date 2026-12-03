@@ -15,7 +15,7 @@ import { cleanLoan, findLoan, loanLine, loanPaymentNote, loanPlanText, loanStatu
 import { accountLine, accountsLine, accountStatuses, cleanAccountName, findAccount, sameAccount, setAccount, touchedAccounts } from './accounts';
 import { cleanSubscription, monthSummary, nextCharge, setSubscription, subscriptionsText } from './insights';
 import { anchorFromStatement, checkStatement, saveCardStatement, type StatementInput } from './statements';
-import { budgetAlerts, cardPaymentCheck, cardStatus, cleanCardInfo, cleanPayeeLimit, payeeSpent, periodOf, setPayeeLimit, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, newBatch, sumNumbers, report, scanEmail, scanSummary, txnLine } from './money';
+import { budgetAlerts, cardInfoFor, cardPaymentCheck, cardStatus, statementDates, cleanCardInfo, cleanPayeeLimit, payeeSpent, periodOf, setPayeeLimit, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, newBatch, sumNumbers, report, scanEmail, scanSummary, txnLine } from './money';
 import { fetchNews, formatNews } from './news';
 import type { City, Store, Txn } from './store';
 import { fx as defaultFx, type Fx } from './fx';
@@ -477,6 +477,20 @@ const MONEY: ToolSpec[] = [
       'What you (the AI) have cost: your own estimate per day, month and model, and whether Gemini went through Vertex AI or the Gemini API key. ' +
       'bill: true also reads the real Google Cloud bill (Vertex AI) from its BigQuery export, with credits used and left; it lags hours to a day. Quote the figures as given.',
     parameters: obj({ bill: { type: 'boolean', description: 'Also read the real Google Cloud bill (slower).' } }),
+  },
+  {
+    name: 'card_bill_set',
+    description:
+      'Save a credit card\'s (or pay-later account\'s) bill when the user gives only its total, not every row: from a bill summary, an app notification, an email or a photo. ' +
+      'The card then shows that bill (paid or not) in the app and in card_status, and the bill reminder comes by itself before the due date, so don\'t also make a reminder for it. ' +
+      'A card not seen before gets its statement and due days from this bill. With a full statement, log its rows and use statement_check instead.',
+    parameters: obj({
+      card: str('The card or account, with its last digits when shown, e.g. "KTC x1234".'),
+      total: num('The amount to pay, in THB.'),
+      due_date: str('The payment due date, YYYY-MM-DD.'),
+      statement_date: str('The statement (cut-off) date, YYYY-MM-DD, or "" if not shown (then the card\'s saved statement day is used).'),
+      minimum: num('The minimum payment, or 0.'),
+    }),
   },
   {
     name: 'card_status',
@@ -1402,6 +1416,22 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         const loan = findLoan(ctx.store.budget(ctx.chatKey).loans, s('name'));
         if (!loan) return fail(`No saved loan "${s('name')}". Saved: ${ctx.store.budget(ctx.chatKey).loans?.map((l) => l.name).join(', ') || 'none'}.`);
         return ok(loanPlanText(ctx.store, ctx.chatKey, loan, localDay(now, tz), Number(a.payment) > 0 ? Number(a.payment) : undefined));
+      }
+      case 'card_bill_set': {
+        const day = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? '').trim()) ? String(v).trim() : '');
+        const card = cleanAccountName(a.card);
+        const total = Number(String(a.total ?? '').replace(/,/g, ''));
+        const due = day(a.due_date);
+        if (!card || !(total >= 0) || !due) return fail('Give the card, the amount to pay and the due date (YYYY-MM-DD).');
+        const old = cardInfoFor(ctx.store.budget(ctx.chatKey).cards, card);
+        const today = localClock(now, tz).day;
+        // Without the statement date: the latest close by the card's saved statement day.
+        const closed = day(a.statement_date) || (old ? statementDates(old, today).closed : '');
+        if (!closed) return fail(`${card} has no statement day saved: give the statement (cut-off) date from the bill, or ask the user for it.`);
+        if (closed > due) return fail('The statement date must be before the due date.');
+        const minimum = Number(a.minimum) > 0 ? Number(a.minimum) : undefined;
+        const saved = saveCardStatement(ctx.store, ctx.chatKey, { kind: 'card', name: old?.name ?? card, from: closed, to: closed, items: [], total, due, minimum });
+        return ok(`${saved}\n\n${cardStatus(ctx.store, ctx.chatKey, today, old?.name ?? card)}`);
       }
       case 'card_status':
         return ok(cardStatus(ctx.store, ctx.chatKey, localClock(now, tz).day, s('card').slice(0, 60)));
