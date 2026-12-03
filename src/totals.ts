@@ -30,14 +30,32 @@ export interface TotalCheck {
   claimed: number;
 }
 
-/** Wrong totals in a reply: each total line against the list lines above it (or all list lines so far). */
+/**
+ * Wrong totals in a reply: each total line against the list lines above it (or all list lines so far, or the subtotals
+ * above it). A list line that says "total" is a subtotal (one amount) or a breakdown of several amounts ("3 items:
+ * ฿2,000 + ฿500 and ฿1,250"), not an item. When something can't be read for sure, nothing is corrected: a wrong
+ * correction is worse than none.
+ */
 export function checkTotals(text: string): TotalCheck[] {
   const wrong: TotalCheck[] = [];
   let block: number[] = [];
+  let subs: number[] = [];
+  let unsure = false;
   const all: number[] = [];
   const sum = (xs: number[]) => Math.round(xs.reduce((a, b) => a + b, 0) * 100) / 100;
+  const near = (a: number, b: number) => Math.abs(a - b) <= 0.5;
   for (const line of text.split('\n')) {
     if (BULLET.test(line)) {
+      const found = amounts(line);
+      if (TOTAL.test(line) && found.length) {
+        // "- Total to pay: ฿3,750" closes a group; "- 3 items in all (฿2,000 + ฿500 + ฿1,250)" only explains one.
+        if (found.length === 1 && !RATE.test(line)) {
+          subs.push(found[0].value);
+          block = [];
+          unsure = false;
+        } else unsure = true;
+        continue;
+      }
       const v = lineAmount(line);
       if (v !== null) {
         block.push(v);
@@ -47,18 +65,23 @@ export function checkTotals(text: string): TotalCheck[] {
     }
     if (!TOTAL.test(line)) continue;
     const found = amounts(line);
-    if (found.length && RATE.test(line)) {
+    if (!found.length) continue;
+    const reset = () => {
       block = [];
-      continue;
-    }
-    if (!found.length || block.length < 3) {
-      if (found.length) block = [];
+      subs = [];
+      unsure = false;
+    };
+    if (RATE.test(line)) {
+      reset();
       continue;
     }
     const claimed = Math.max(...found.map((a) => a.value));
-    const listed = sum(block);
-    if (Math.abs(listed - claimed) > 0.5 && Math.abs(sum(all) - claimed) > 0.5) wrong.push({ count: block.length, listed, claimed });
-    block = [];
+    const candidates = [block, all, subs].filter((xs) => xs.length).map(sum);
+    if (!unsure && !candidates.some((c) => near(c, claimed))) {
+      if (block.length >= 3) wrong.push({ count: block.length, listed: sum(block), claimed });
+      else if (!block.length && subs.length >= 2) wrong.push({ count: subs.length, listed: sum(subs), claimed });
+    }
+    reset();
   }
   return wrong;
 }
