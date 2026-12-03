@@ -52,6 +52,27 @@ describe('totals in replies', () => {
     expect(checkTotals('• ฿100\n• ฿200\n• ฿300\nTotal: ฿900')).toEqual([{ count: 3, listed: 600, claimed: 900 }]);
   });
 
+  it('reads subtotals and breakdown lines under each card, and checks the grand total against the subtotals', () => {
+    const cards = (grand: string) =>
+      [
+        '• **1. Card A (x1111)**',
+        '  - 3 entries in all (Clinic ฿2,000 + instalments ฿500 and ฿1,250)',
+        '  - Total to pay: **3,750.00 บาท**',
+        '• **2. Card B (x2222)**',
+        '  - 4 entries in all (fuel ฿900, ฿850, ฿850 + interest ฿12.50)',
+        '  - ยอดรวมที่ต้องชำระ: **2,612.50 บาท**',
+        '• **3. Card C (x3333)**',
+        '  - บันทึกทั้งหมด 9 รายการ (คืนเงิน ฿80 + ดอกเบี้ย ฿20.10)',
+        '  - ยอดรวมที่ต้องชำระ: **1,234.56 บาท**',
+        '',
+        `📌 **รวมยอดต้องชำระทั้งหมด: ${grand} บาท**`,
+      ].join('\n');
+    expect(checkTotals(cards('7,597.06'))).toEqual([]);
+    expect(checkTotals(cards('8,000.00'))).toEqual([{ count: 3, listed: 7597.06, claimed: 8000 }]);
+    // A dish called "รวมมิตร" among the items is not taken for a total that resets the list.
+    expect(checkTotals('• ข้าวผัด ฿60\n• ต้มยำ ฿120\n• ผัดผักรวมมิตร ฿80\nรวม ฿260')).toEqual([]);
+  });
+
   it('corrects the reply the user gets and the one kept in the history', async () => {
     const store = new Store(null);
     const agent = new Agent(testConfig(), store, { gemini: echoProvider(wrongList).provider }, null, () => NOW);
