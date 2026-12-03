@@ -124,8 +124,15 @@ export function fileToInput(name: string, mime: string, buf: Buffer): FileInput 
   }
 }
 
-/** What the bot asks the AI when a file comes without a message. */
-export const FILE_ASK = 'I sent you this file. Tell me briefly what it is and the key points, then ask what I want to do with it.';
+/**
+ * What the AI is told when a photo or file comes without a message (in Telegram, the app, or a locked PDF opened later).
+ * The standing instructions say to log a slip or statement and check it without asking; this says so next to the file,
+ * where the model acts on it (asking "then ask what I want to do with it" here made it summarize and ask instead).
+ */
+export const FILE_ASK =
+  '(The user sent this without a message. Act on it as your instructions say for that kind of file, without asking first: ' +
+  'a payment slip or receipt is logged; a credit card or bank statement has every row logged with money_log and is then checked with statement_check; ' +
+  'a meal is logged as food. Then say what you did. For anything else, say briefly what it is and the key points, then ask what they want done with it.)';
 
 /** Whether a PDF is encrypted (bank e-statements usually are, with a password): the AI can't open those. */
 export function pdfLocked(buf: Buffer): boolean {
