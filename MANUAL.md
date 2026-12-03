@@ -553,6 +553,8 @@ The bot uses the Samsung Health file when there is one. From a Health Connect fi
 - Otherwise, if the file has many whole-minute rows (the watch) as well as rows at other seconds (the phone), and
   the two add up to similar totals, it counts only the watch's rows. A few whole-minute rows on their own are just the
   phone's rows landing on :00 by chance, so a phone-only file is counted in full.
+- The watch has one row a minute. When two rows share a whole minute, the smaller one is a phone row that landed
+  there by chance, and it isn't counted.
 - Samsung Health sometimes writes the day so far as one total at 00:00:00. Next to other rows, the bot takes the
   larger of that total and the other rows, never both.
 
@@ -581,7 +583,14 @@ the bot reads the newest export every night at the cleanup time (03:00) and fill
   weigh-ins (with body fat and the scale's BMR), workouts, VO₂ max, blood pressure and height.
 - When several apps record the same thing (Samsung Health, Google Fit, the phone's own step counter…), each day uses the most complete
   single app instead of adding them up. Workouts recorded by two apps at once count once.
-- It only fills in what's missing: days that already have data from Health Sync or a Samsung export keep their values.
+- Steps: when Samsung Health wrote a day's total, that is the day's step count (the number the Samsung Health app
+  shows), whatever other apps wrote.
+- For older days it only fills in what's missing: days that already have data from Health Sync or a Samsung export
+  keep their values.
+- For the 7 finished days before the export was made, it also corrects what is there: steps become Samsung Health's
+  total, and calories are replaced when the day only had its activity counted (no resting calories). Health Sync's
+  files are sometimes written before the day's last data is in, and totals can be revised a day or two later, so
+  every export re-checks that whole week. A later Health Sync reading doesn't undo a correction.
 
 ---
 

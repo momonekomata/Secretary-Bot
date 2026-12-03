@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { unzipEntry } from './documents';
-import type { DayRecord, HealthDb } from './healthdb';
+import type { Confirmed, DayRecord, HealthDb } from './healthdb';
 import type { SleepSummary, Workout } from './healthsync';
 import { t } from './i18n';
+import { localDay } from './time';
 
 /** node:sqlite, loaded only when an export is read (the test runner can't resolve it statically; it's experimental on Node 22). */
 type Sqlite = typeof import('node:sqlite');
@@ -30,6 +31,15 @@ const STAGE = { awake: [1, 3, 7], sleeping: [2], light: [4], deep: [5], rem: [6]
 /** Exercise codes seen with a clear meaning in exports ("Night Walk" sessions are 53); others show the session title. */
 const EXERCISE: Record<number, string> = { 53: 'walking' };
 
+/**
+ * Samsung Health writes each finished day's steps as one total, the number its own app shows (watch and phone
+ * merged). When it is there it is the day's step count, whatever other apps wrote.
+ */
+const STEP_AUTHORITY = 'com.sec.android.app.shealth';
+
+/** An export corrects this many finished days before the day it was made. */
+const CORRECT_DAYS = 7;
+
 /** 1 W = 20.65 kcal a day. */
 const WATTS_TO_KCAL_DAY = 20.65;
 
@@ -40,6 +50,8 @@ export interface HealthConnectReport {
   to: string;
   /** Days with each kind of data. */
   types: Record<string, number>;
+  /** Recent finished days whose steps or calories were corrected from this export. */
+  corrected: number;
 }
 
 const dayOf = (epochDays: number) => new Date(epochDays * 86_400_000).toISOString().slice(0, 10);
@@ -48,8 +60,11 @@ const local = (ms: number, offsetSec: number | null) => new Date(ms + (offsetSec
 
 type Row = Record<string, number | string | null>;
 
-/** Reads the export database into per-day records. */
-export function readHealthConnect(dbPath: string): Record<string, DayRecord> {
+/**
+ * Reads the export database into per-day records. `confirmedSteps`, when given, receives the days whose steps are
+ * Samsung Health's own total.
+ */
+export function readHealthConnect(dbPath: string, confirmedSteps?: Set<string>): Record<string, DayRecord> {
   const db = new (sqlite().DatabaseSync)(dbPath, { readOnly: true });
   try {
     const has = new Set((db.prepare("select name from sqlite_master where type='table'").all() as Row[]).map((r) => String(r.name)));
@@ -72,8 +87,13 @@ export function readHealthConnect(dbPath: string): Record<string, DayRecord> {
     };
 
     if (has.has('steps_record_table')) {
-      for (const [day, r] of bestPerDay(all('select local_date d, app_info_id a, sum(count) n from steps_record_table group by d, a'), 'n')) {
+      const rows = all('select local_date d, app_info_id a, sum(count) n from steps_record_table group by d, a');
+      const authority = has.has('application_info_table') ? all('select row_id from application_info_table where package_name = ?', STEP_AUTHORITY).map((r) => Number(r.row_id)) : [];
+      const own = new Map(rows.filter((r) => authority.includes(Number(r.a)) && Number(r.n) > 0).map((r) => [dayOf(Number(r.d)), r]));
+      for (const [day, best] of bestPerDay(rows, 'n')) {
+        const r = own.get(day) ?? best;
         if (Number(r.n) > 0) get(day).steps = Math.round(Number(r.n));
+        if (own.has(day)) confirmedSteps?.add(day);
       }
     }
 
@@ -267,8 +287,12 @@ export function whyNoExport(dir: string): string {
   return t(`No Health Connect export (.zip) in ${dir}. It has: ${list}`, `ไม่พบไฟล์ส่งออกของ Health Connect (.zip) ใน ${dir} ในโฟลเดอร์มี: ${list}`);
 }
 
-/** Reads the newest export in `dir` and adds its days to the health history (filling gaps, never overwriting). */
-export function importHealthConnect(dir: string, db: HealthDb): HealthConnectReport {
+/**
+ * Reads the newest export in `dir` and adds its days to the health history, filling gaps. The finished days of the
+ * week before the export was made are also corrected from it: steps to Samsung Health's own total, and calories when
+ * the day had no whole-day figure. Each export re-checks that whole week, because totals are sometimes revised later.
+ */
+export function importHealthConnect(dir: string, db: HealthDb, timeZone = 'UTC'): HealthConnectReport {
   const file = newestExport(dir);
   if (!file) throw new Error(whyNoExport(dir));
   const work = mkdtempSync(join(tmpdir(), 'healthconnect-'));
@@ -280,8 +304,21 @@ export function importHealthConnect(dir: string, db: HealthDb): HealthConnectRep
       dbPath = join(work, DB_NAME);
       writeFileSync(dbPath, data);
     }
-    const records = readHealthConnect(dbPath);
+    const confirmedSteps = new Set<string>();
+    const records = readHealthConnect(dbPath, confirmedSteps);
     db.merge(records, false);
+    const made = statSync(file).mtime;
+    const totals: Record<string, Confirmed> = {};
+    for (let i = 1; i <= CORRECT_DAYS; i++) {
+      const day = localDay(new Date(made.getTime() - i * 86_400_000), timeZone);
+      const rec = records[day];
+      if (!rec) continue;
+      totals[day] = {
+        ...(confirmedSteps.has(day) && rec.steps != null ? { steps: rec.steps } : {}),
+        ...(rec.energy && rec.energy.resting > 0 ? { energy: rec.energy } : {}),
+      };
+    }
+    const corrected = db.confirm(totals);
     const days = Object.keys(records);
     db.noteImport(file.split('/').pop()!, days);
     const types: Record<string, number> = {};
@@ -292,7 +329,7 @@ export function importHealthConnect(dir: string, db: HealthDb): HealthConnectRep
         else types[k] = (types[k] ?? 0) + 1;
       }
     }
-    return { file, days: days.length, from: days[0] ?? '', to: days.at(-1) ?? '', types };
+    return { file, days: days.length, from: days[0] ?? '', to: days.at(-1) ?? '', types, corrected };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -318,6 +355,9 @@ export function formatHealthConnectReport(r: HealthConnectReport, historyDays: n
   return [
     t(`📲 Health Connect: ${r.days} days (${r.from} to ${r.to}) read from ${r.file.split('/').pop()}.`, `📲 Health Connect: อ่าน ${r.days} วัน (${r.from} ถึง ${r.to}) จาก ${r.file.split('/').pop()}`),
     t('Added what was missing; days you already had keep their values.', 'เพิ่มข้อมูลที่ยังขาด วันที่มีข้อมูลอยู่แล้วไม่ถูกเขียนทับ'),
+    ...(r.corrected
+      ? [t(`Corrected ${r.corrected} of the last 7 days from this export (steps, calories).`, `แก้ไข ${r.corrected} วันจาก 7 วันล่าสุดตามไฟล์นี้ (ก้าวเดิน แคลอรี่)`)]
+      : []),
     ...lines,
     t(`History now covers ${historyDays} days.`, `ตอนนี้ประวัติมีทั้งหมด ${historyDays} วัน`),
   ].join('\n');

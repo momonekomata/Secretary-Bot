@@ -204,7 +204,8 @@ export function sleepNight(rows: Row[], day: string): SleepSummary | null {
  * "Health Connect" files hold every app's records, so the same steps come in twice, in one of two layouts seen so far:
  * - each record written twice, with the same time and count: every identical row is counted once;
  * - otherwise, the watch (via Samsung Health) on whole minutes and the phone at other seconds: when both kinds are
- *   there in earnest, only the whole-minute rows are counted.
+ *   there in earnest, only the whole-minute rows are counted. The watch has one row a minute, so when two rows share
+ *   a whole minute the smaller is a phone row that landed on :00 by chance, and only the larger is counted.
  * A phone writing alone puts about one row in sixty on a whole minute by chance, so the whole-minute rule only
  * applies when those rows are a real share of the file (by rows and by steps), not a stray few.
  * Samsung Health may also write the day so far as one running total at 00:00:00; next to other rows, that total and
@@ -237,7 +238,14 @@ function countIntraday(rows: Row[], steps: (rs: Row[]) => number): number {
   if (!whole.length || !other.length) return steps(rows);
   // A watch and a phone counting the same walks: many whole-minute rows, adding up to a similar number of steps.
   const watchAndPhone = whole.length >= rows.length * 0.2 && steps(whole) >= steps(other) * 0.5;
-  return watchAndPhone ? steps(whole) : steps(rows);
+  if (!watchAndPhone) return steps(rows);
+  // One watch row a minute: a second row on the same whole minute is the phone's, landed there by chance.
+  const perMinute = new Map<string, number>();
+  for (const r of whole) {
+    const key = String(r.Date ?? '').trim();
+    perMinute.set(key, Math.max(perMinute.get(key) ?? 0, steps([r])));
+  }
+  return [...perMinute.values()].reduce((a, b) => a + b, 0);
 }
 
 export function energy(row: Row | undefined): Energy | null {
