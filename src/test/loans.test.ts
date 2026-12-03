@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Agent } from '../agent';
 import { Briefings } from '../briefings';
 import { runCommand } from '../commands';
-import { cleanLoan, currentDue, loanDueReminders, loanStatus, sameLoan } from '../loans';
+import { cleanLoan, currentDue, loanDueReminders, loanStatus, paymentFor, payoffPlan, revolvingOwed, sameLoan } from '../loans';
 import { Store } from '../store';
 import { runTool } from '../tools';
 import type { Route } from '../webapp';
@@ -105,7 +105,7 @@ describe('loans', () => {
     const run = (method: Route['method'], path: string, body: Record<string, unknown> = {}, params: Record<string, string> = {}) =>
       routes.find((r) => r.method === method && r.path === path)!.run({ user: { userId: '1', chatKey: chat }, params, body, query: new URLSearchParams() });
     let d = (await run('GET', '/money')).json as { loans: Record<string, unknown>[]; loanNames: string[]; txns: { id: number; loan: string | null }[] };
-    expect(d.loans).toEqual([{ name: 'Car loan', lender: null, payment: 12500, dueDay: 9, end: '2027-02', remindDays: 2, due: '2026-11-09', paid: 12500, owed: 37500, left: 3, leftEstimated: false, done: false }]);
+    expect(d.loans).toEqual([{ name: 'Car loan', lender: null, payment: 12500, dueDay: 9, end: '2027-02', remindDays: 2, rate: null, revolving: false, due: '2026-11-09', paid: 12500, owed: 37500, left: 3, leftEstimated: false, done: false, plan: null }]);
     await expect(async () => run('PUT', '/loans', { name: 'Phone', payment: 900 })).rejects.toThrow('due day 1-31');
     await run('PUT', '/loans', { name: 'Phone', payment: 900, dueDay: 20, end: '' });
     d = (await run('GET', '/money')).json as typeof d;
@@ -114,5 +114,42 @@ describe('loans', () => {
     expect(store.money(chat)[0].loan).toBe('Phone');
     await run('PUT', '/loans', { name: 'phone', payment: null });
     expect(store.budget(chat).loans!.map((l) => l.name)).toEqual(['Car loan']);
+  });
+});
+
+describe('a revolving credit line (cash card) with its interest rate', () => {
+  it('projects when it is paid off, and says when a payment does not cover the interest', () => {
+    // 50,000 at 25% a year, 3,000 a month: n = -ln(1 - r*B/P) / ln(1 + r) = 20.7, so 21 payments.
+    const p = payoffPlan(50_000, 25, 3_000, '2026-11-05', 5);
+    expect(p.months).toBe(21);
+    expect(p.lastDue).toBe('2028-07-05');
+    expect(p.interest).toBeGreaterThan(11_500);
+    expect(p.interest).toBeLessThan(12_500);
+    expect(p.monthInterest).toBeCloseTo(1041.67, 2);
+    expect(payoffPlan(50_000, 25, 1_000, '2026-11-05', 5).months).toBeNull();
+    // 12 payments of paymentFor pay it off in 12.
+    expect(payoffPlan(50_000, 25, paymentFor(50_000, 25, 12), '2026-11-05', 5).months).toBe(12);
+  });
+
+  it('builds up interest by the day, each payment paying the interest first', () => {
+    // 36.5% a year is 0.1% a day. 10 days on 10,000 = 100 interest; 2,000 pays it and 1,900 of principal; 10 days on 8,100 = 81.
+    const pays = [{ id: 1, ts: '2026-10-11T05:00:00Z', day: '2026-10-11', amount: 2000, category: 'loan', payee: 'Bank', loan: 'Cash card' }] as never;
+    expect(revolvingOwed(10_000, '2026-10-01T00:00:00Z', 36.5, pays, '2026-10-21')).toEqual({ owed: 8181, interestPaid: 100 });
+  });
+
+  it('is saved with loan_set and answered with loan_plan', async () => {
+    const { store, tool, setLoan, pay } = setup();
+    const saved = (await setLoan({ name: 'Cash card', lender: 'Example Bank', payment: 3000, due_day: 5, balance: 50000, rate: 25, revolving: 'yes' })).content;
+    expect(saved).toContain('at 25% a year');
+    expect(saved).toMatch(/at ฿3,000 a month: paid off around \w{3} 2028 \(\d+ payment\(s\), about ฿[\d,]+ interest\)/);
+    expect(store.budget(chat).loans?.[0]).toMatchObject({ name: 'Cash card', rate: 25, revolving: true, balance: 50000 });
+    await pay(3000, { loan: 'Cash card' });
+    const plan = (await tool('loan_plan', { name: 'cash card', payment: 5000 })).content;
+    expect(plan).toContain('owed now (with the interest built up since the last payment), at 25% a year');
+    expect(plan).toMatch(/Paying ฿5,000 a month instead: .*paid off around/);
+    expect(plan).toMatch(/payment\(s\) sooner and ฿[\d,]+ less interest/);
+    expect(plan).toContain('To pay it off in 12 months: about ฿');
+    expect((await tool('loan_plan', { name: 'cash card', payment: 900 })).content).toContain("doesn't cover the interest");
+    expect((await tool('loan_plan', { name: 'nope', payment: 0 })).content).toContain('No saved loan');
   });
 });

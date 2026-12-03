@@ -131,7 +131,11 @@ export interface Budget {
    * Loans paid in monthly instalments: the instalment, its due day, and optionally the lender, the amount still owed
    * (as of balanceAt, an ISO instant: payments logged after it come off), the last month (YYYY-MM) and reminder days.
    */
-  loans?: { name: string; payment: number; dueDay: number; lender?: string; balance?: number; balanceAt?: string; end?: string; remindDays?: number }[];
+  /**
+   * Loans paid monthly. `rate` is the interest in % a year. `revolving` is a credit line paid at the user's own pace (a
+   * cash card): `payment` is then what they pay a month, and interest builds up by the day on what's owed.
+   */
+  loans?: { name: string; payment: number; dueDay: number; lender?: string; balance?: number; balanceAt?: string; end?: string; remindDays?: number; rate?: number; revolving?: boolean }[];
   /** Bank accounts, e-wallets and cash: what was in each at a time; logged transactions since move it (see accounts.ts). */
   accounts?: { name: string; balance: number; balanceAt: string }[];
   /** Monthly limits on what's paid to some shops or services (e.g. game top-ups): any of `words` in the payee or note. */

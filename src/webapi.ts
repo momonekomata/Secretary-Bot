@@ -590,7 +590,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
               categories,
               // How it was paid, and (this month only) what's on each credit card since its last bill payment.
               methods: byMethod(inPeriod).map((m) => ({ key: m.method ?? 'unset', label: methodLabel(m.method), spent: Math.round(m.spent), cards: m.cards.map((c) => ({ name: c.name, spent: Math.round(c.spent) })) })),
-              loans: back === 0 ? (budget.loans ?? []).map((l) => { const s = loanStatus(all, l, today); return { name: l.name, lender: l.lender ?? null, payment: l.payment, dueDay: l.dueDay, end: l.end ?? null, remindDays: l.remindDays ?? 3, due: s.due, paid: s.paid, owed: s.owed, left: s.left, leftEstimated: s.leftEstimated, done: s.done }; }) : [],
+              loans: back === 0 ? (budget.loans ?? []).map((l) => { const s = loanStatus(all, l, today); return { name: l.name, lender: l.lender ?? null, payment: l.payment, dueDay: l.dueDay, end: l.end ?? null, remindDays: l.remindDays ?? 3, rate: l.rate ?? null, revolving: !!l.revolving, due: s.due, paid: s.paid, owed: s.owed, left: s.left, leftEstimated: s.leftEstimated, done: s.done, plan: s.plan ?? null }; }) : [],
               loanNames: (budget.loans ?? []).map((l) => l.name),
               accounts: back === 0 ? accountStatuses(store, user.chatKey).map((s) => ({ name: s.account.name, balance: s.balance, told: s.told, toldAt: s.toldAt, moves: s.moves })) : [],
               payees: (budget.payees ?? []).map((x) => ({ name: x.name, words: x.words, limit: x.limit, spent: Math.round(payeeSpent(inPeriod, x)) })),
@@ -725,8 +725,8 @@ export function apiRoutes(deps: ApiDeps): Route[] {
             if (old) setLoan(store, user.chatKey, old.name, null);
             return { json: { ok: true } };
           }
-          const loan = cleanLoan({ name: old?.name ?? name, lender: body.lender, payment: body.payment, dueDay: body.dueDay, balance: body.balance, end: body.end, remindDays: body.remindDays }, old, now());
-          if (!loan) throw new HttpError(400, 'Instalment in THB, due day 1-31, last month as YYYY-MM, reminders 0-14 days ahead');
+          const loan = cleanLoan({ name: old?.name ?? name, lender: body.lender, payment: body.payment, dueDay: body.dueDay, balance: body.balance, end: body.end, remindDays: body.remindDays, rate: body.rate, revolving: body.revolving }, old, now());
+          if (!loan) throw new HttpError(400, 'Instalment in THB, due day 1-31, last month as YYYY-MM, reminders 0-14 days ahead, interest 0-100% a year');
           setLoan(store, user.chatKey, loan.name, loan);
           return { json: { ok: true, loan } };
         },

@@ -28,6 +28,7 @@ function summaryCard(d) {
 
 /** What's on each credit card since its last bill payment (this month's view only). */
 const short = (day) => dayLabel(day, { day: 'numeric', month: 'short' });
+const monthYear = (day) => dayLabel(day, { month: 'short', year: 'numeric' });
 const daysUntil = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5);
 
 /** A statement's status: paid (good), overdue (critical), due within the reminder days (serious), else when it's due. */
@@ -169,6 +170,8 @@ function loanForm(l) {
       <label class="field" style="margin:0">${esc(T('dueDay'))}<input name="dueDay" type="number" min="1" max="31" required value="${l?.dueDay ?? ''}"></label>
       <label class="field" style="margin:0">${esc(T('owedNow'))}<input name="balance" type="number" min="0" step="0.01" placeholder="${esc(l?.owed !== null && l?.owed !== undefined ? String(l.owed) : T('optional'))}"></label>
       <label class="field" style="margin:0">${esc(T('lastMonth'))}<input name="end" type="month" value="${esc(l?.end ?? '')}"></label>
+      <label class="field" style="margin:0">${esc(T('interestRate'))}<input name="rate" type="number" min="0" max="100" step="0.01" inputmode="decimal" placeholder="${esc(T('optional'))}" value="${l?.rate ?? ''}"></label>
+      <label class="field" style="margin:0;flex-direction:row;align-items:center;gap:6px"><input name="revolving" type="checkbox" ${l?.revolving ? 'checked' : ''}> ${esc(T('revolving'))}</label>
       <label class="field" style="margin:0">${esc(T('remindDays'))}<input name="remindDays" type="number" min="0" max="14" value="${l?.remindDays ?? 3}"></label>
     </div>
     <div class="row" style="gap:6px;margin-top:6px"><button class="btn" type="submit">${esc(T('save'))}</button>${l ? `<button class="btn ghost" type="button" data-forgetloan="${esc(l.name)}">${esc(T('forgetLoan'))}</button>` : ''}</div></form>`;
@@ -188,9 +191,12 @@ function loansCard(d, today) {
   if (d.back !== 0) return '';
   const rows = d.loans.map((l) => {
     const owed = l.owed !== null && !l.done ? T('loanOwed', { n: baht(l.owed) }) : '';
-    const left = l.left !== null && !l.done ? (l.leftEstimated ? T('loanLeftAbout', { n: l.left }) : T('loanLeft', { n: l.left })) : '';
+    const left = l.plan ? '' : l.left !== null && !l.done ? (l.leftEstimated ? T('loanLeftAbout', { n: l.left }) : T('loanLeft', { n: l.left })) : '';
+    const plan = !l.plan || l.done ? '' : l.plan.months === null
+      ? `<br><span class="small" style="color:var(--critical)">▲ ${esc(T('planNever', { n: baht(l.payment), i: baht(l.plan.monthInterest) }))}</span>`
+      : `<br><span class="small">${esc(T('planOff', { d: monthYear(l.plan.lastDue), m: l.plan.months, i: baht(Math.round(l.plan.interest)) }))}</span>`;
     return `<li style="flex-wrap:wrap"><span class="grow"><strong>🏛️ ${esc(l.name)}</strong>${l.lender ? ` <span class="muted small">${esc(l.lender)}</span>` : ''}<br>
-      ${loanStatusHtml(l, today)}${owed || left ? `<br><span class="muted small">${esc([owed, left].filter(Boolean).join(' · '))}</span>` : ''}<br>
+      ${loanStatusHtml(l, today)}${owed || left || l.rate !== null ? `<br><span class="muted small">${esc([owed, l.rate !== null && !l.done ? T('ratePerYear', { n: l.rate }) : '', left].filter(Boolean).join(' · '))}</span>` : ''}${plan}<br>
       <button class="chip" type="button" data-editloan="${esc(l.name)}">✏️ ${esc(T('edit'))}</button></span>
       <span class="time">${baht(l.payment)}</span>${loanForm(l)}</li>`;
   });
@@ -404,7 +410,7 @@ export async function render(el, ctx, back = 0, filter = '') {
       e.preventDefault();
       const num = (v) => (v === '' ? undefined : Number(v));
       try {
-        await api('/loans', { method: 'PUT', body: { name: f.dataset.loan ?? f.name.value, payment: num(f.payment.value), dueDay: num(f.dueDay.value), balance: num(f.balance.value), end: f.end.value, remindDays: num(f.remindDays.value) } });
+        await api('/loans', { method: 'PUT', body: { name: f.dataset.loan ?? f.name.value, payment: num(f.payment.value), dueDay: num(f.dueDay.value), balance: num(f.balance.value), end: f.end.value, remindDays: num(f.remindDays.value), rate: f.rate.value === '' ? 'off' : f.rate.value, revolving: f.revolving.checked } });
         toast(T('saved'));
         await render(el, ctx, back, filter);
       } catch (err) {

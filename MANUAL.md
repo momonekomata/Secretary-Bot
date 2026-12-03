@@ -438,6 +438,13 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
   any time from your statement ("the car loan is at ฿351,200 now").
 - `/budget`, `/budget loans` and the app show each loan's instalment, whether this month's is paid, due soon or overdue,
   and what's left. In the app, a loan payment's menu says which loan it paid.
+- **Cash cards and other revolving credit** (you pay what you like each month): tell Runa "my cash card has ฿50,000
+  owed at 25% a year, I pay about ฿3,000 a month, due on the 5th", or tick **Revolving** in the app's loan form and give
+  the interest rate. Interest then builds up by the day on what's owed, and each payment logged for it pays the interest
+  first, as the bank does. Runa shows **when it's paid off at your current pace** (and the interest on the way), warns
+  if your payment doesn't even cover the interest, and answers "what if I pay ฿5,000 a month?" or "how much to finish in
+  a year?". Update the amount owed from your statement now and then: the bank's own figures differ a little.
+- **Interest rate on any loan:** give it (% a year) and the payoff projection includes interest.
 
 ### 9.3c Account balances
 Tell Runa what's in an account and she keeps track of it: "my ttb account has 52,300", "TrueMoney 850", "I have 1,200 cash".
