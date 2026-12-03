@@ -1332,7 +1332,7 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
       }
       case '/healthconnect': {
         try {
-          const report = importHealthConnect(cfg.healthConnectDir, agent.health.db);
+          const report = importHealthConnect(cfg.healthConnectDir, agent.health.db, cfg.timezone);
           return { text: formatHealthConnectReport(report, agent.health.db.size) };
         } catch (e) {
           return {

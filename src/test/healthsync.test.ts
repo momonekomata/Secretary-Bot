@@ -90,6 +90,16 @@ describe('steps from Health Sync files', () => {
     expect(countSteps(mixed, false)).toBe(385); // Samsung Health files are summed as they are
   });
 
+  it("leaves out a phone row that lands on a whole minute the watch also has", () => {
+    const stray = parseCsv(
+      'Date,Time,Steps\n' +
+        '2026.11.06 08:00:00,08:00:00,120\n2026.11.06 08:00:22,08:00:22,110\n' +
+        '2026.11.06 08:01:00,08:01:00,80\n2026.11.06 08:01:00,08:01:00,9\n2026.11.06 08:01:37,08:01:37,66\n' +
+        '2026.11.06 08:02:00,08:02:00,50\n2026.11.06 08:02:41,08:02:41,45\n',
+    );
+    expect(countSteps(stray, true)).toBe(250); // 120 + 80 + 50: the 9 is the phone's, not a second watch row
+  });
+
   it('counts each record once when a Health Connect file has every record twice', () => {
     const doubled = parseCsv(
       'Date,Time,Steps\n' +

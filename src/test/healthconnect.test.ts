@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,8 +32,13 @@ function tempDir() {
 }
 
 /** A small export database with the same tables and columns as Android's, two apps writing overlapping data. */
-function makeExport(path: string) {
+function makeExport(path: string, apps?: Record<number, string>) {
   const db = new DatabaseSync(path);
+  if (apps) {
+    db.exec('create table application_info_table (row_id integer primary key, package_name text)');
+    const st = db.prepare('insert into application_info_table values (?, ?)');
+    for (const [id, name] of Object.entries(apps)) st.run(Number(id), name);
+  }
   db.exec(`
     create table steps_record_table (local_date integer, app_info_id integer, count integer);
     create table total_calories_burned_record_table (local_date integer, app_info_id integer, energy real);
@@ -133,6 +138,40 @@ describe('Health Connect export', () => {
     expect(text).toContain('📲 Health Connect: 2 days (2026-03-10 to 2026-03-11) read from Health Connect.zip.');
     expect(text).toContain('• workouts: 2 days');
     expect(text).toContain('History now covers 2 days.');
+  });
+
+  it("corrects the week before the export: Samsung Health's steps, and calories when the day had no whole-day figure", () => {
+    const dir = tempDir();
+    const file = join(dir, 'health_connect_export.db');
+    makeExport(file, { 1: 'com.sec.android.app.shealth', 2: 'com.example.other' });
+    const madeOn = (iso: string) => utimesSync(file, new Date(iso), new Date(iso));
+    madeOn('2026-03-11T18:30:00Z'); // 01:30 on Mar 12 in Bangkok: Mar 10 and 11 are finished days
+
+    // Samsung Health's own total is the day's steps, even when another app counted more.
+    const confirmed = new Set<string>();
+    expect(readHealthConnect(file, confirmed)[D1].steps).toBe(5000);
+    expect([...confirmed]).toEqual([D1]);
+
+    const db = new HealthDb(null);
+    db.merge({ [D1]: { source: 'healthsync', steps: 1234, energy: { active: 400, resting: 0, total: 400 } } }, true);
+    const report = importHealthConnect(dir, db, 'Asia/Bangkok');
+    expect(report.corrected).toBe(1);
+    expect(db.get(D1)!.steps).toBe(5000);
+    expect(db.get(D1)!.energy).toEqual({ active: 400, resting: 1700, total: 2100 });
+    expect(formatHealthConnectReport(report, db.size)).toContain('Corrected 1 of the last 7 days from this export (steps, calories).');
+
+    // A later Health Sync reading doesn't undo it; calories with a whole-day figure of their own are kept.
+    db.merge({ [D1]: { source: 'healthsync', steps: 1300, energy: { active: 450, resting: 1600, total: 2050 } } }, true);
+    expect(db.get(D1)!.steps).toBe(5000);
+    expect(db.get(D1)!.energy).toEqual({ active: 450, resting: 1600, total: 2050 });
+    expect(importHealthConnect(dir, db, 'Asia/Bangkok').corrected).toBe(0); // same export again: nothing to change
+
+    // An export made more than a week after a day leaves that day alone.
+    const old = new HealthDb(null);
+    old.merge({ [D1]: { source: 'healthsync', steps: 1234 } }, true);
+    madeOn('2026-03-20T18:30:00Z');
+    expect(importHealthConnect(dir, old, 'Asia/Bangkok').corrected).toBe(0);
+    expect(old.get(D1)!.steps).toBe(1234);
   });
 
   it('says why there is nothing to import: not connected, empty, or no zip', () => {

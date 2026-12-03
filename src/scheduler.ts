@@ -169,7 +169,7 @@ export class Scheduler {
         key: 'healthconnect',
         at: s.cleanup || '03:00',
         run: async () => {
-          const r = importHealthConnect(this.cfg.healthConnectDir, health.db);
+          const r = importHealthConnect(this.cfg.healthConnectDir, health.db, this.cfg.timezone);
           this.log(`Health Connect: ${r.days} days read from ${r.file}`);
         },
       });
