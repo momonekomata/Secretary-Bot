@@ -154,6 +154,20 @@ export function systemPrompt(cfg: Pick<Config, 'botName' | 'persona'>, google: b
     .join('\n\n');
 }
 
+/**
+ * What a photo or file sent without a message says to the AI. The standing instructions (log a slip, receipt or card
+ * statement and check it, without asking) sit deep in a long prompt; a bare "(sent a photo)" made the model describe a
+ * statement and ask whether to log it. Said here, next to the file, it acts.
+ */
+export function fileOnlyText(input: { images?: unknown[]; documents?: unknown[]; fileText?: string }): string {
+  if (!input.images?.length && !input.documents?.length && !input.fileText) return '';
+  return (
+    '(The user sent this without a message. Act on it as your instructions say for that kind of file, without asking first: ' +
+    'a payment slip or receipt is logged; a credit card or bank statement has every row logged with money_log and is then checked with statement_check; ' +
+    'a meal is logged as food. Then say what you did. Only if it is something else, or you truly can\'t tell what to do, say what it is and ask.)'
+  );
+}
+
 /** A reply that took longer than this gets a line in the log: how long, how many AI calls, and which tools. */
 export const SLOW_TURN_MS = 45_000;
 
@@ -475,7 +489,7 @@ export class Agent {
       effort: this.effort,
       system: this.system,
       history: this.store.history(chatKey),
-      userText: [input.text || (input.documents?.length || input.fileText ? '(sent a file)' : ''), input.fileText ?? ''].filter(Boolean).join('\n\n'),
+      userText: [input.text || fileOnlyText(input), input.fileText ?? ''].filter(Boolean).join('\n\n'),
       images: input.images,
       documents: input.documents,
       note: this.contextNote(chatKey, input.userName),
