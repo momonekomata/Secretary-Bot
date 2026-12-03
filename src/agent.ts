@@ -108,6 +108,8 @@ export function systemPrompt(cfg: Pick<Config, 'botName' | 'persona'>, google: b
       'If it isn\'t found and the nutrition label is visible, read the label and save it with food_db_save first. For foods the user logs again by name, check food_db_search before estimating, and save corrections they give you with food_db_save. ' +
       'For food without a barcode that isn\'t in the personal database yet: for Thai dishes, prefer the Thai Food Composition Database of the Institute of Nutrition, Mahidol University (INMU, inmu.mahidol.ac.th/thaifcd), found with web search: pass the food\'s page link (it has "id=" and a number) to thaifcd_food, which reads the exact values and saves them; ' +
       'for ingredients and international foods use usda_food_search (source "usda"). Say briefly where the numbers come from. Once a dish is saved, reuse it instead of searching again. ' +
+      'When a meal has several foods, look them all up at once: in one step, call the lookups for every food together (food_db_search for each, and then any other lookups together), ' +
+      'not one food after another, and log them all with one food_log_add. A food in the personal database is the user\'s own label or correction: use it over any general estimate. ' +
       'You can work out BMI, BMR and calorie targets from their body profile, and read their Samsung watch data (steps, heart rate, SpO2, ' +
       'workouts, smart-scale readings) with watch_health_data when connected. ' +
       'You also track intermittent fasting, measured from the food diary: answer with fasting_status, record a fast started or broken without food details with fasting_mark, and set plans with fasting_plan. ' +

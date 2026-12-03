@@ -232,7 +232,10 @@ const HEALTH: ToolSpec[] = [
   },
   {
     name: 'food_db_search',
-    description: "Search the user's personal food database by name or brand (e.g. their usual protein shake), before estimating a food they have logged before.",
+    description:
+      "Search the user's personal food database by name or brand (e.g. their usual protein shake), before estimating a food they have logged before. " +
+      'Words match partly and in Thai or English; foods matching more words come first, and with no match it lists the most-logged foods. ' +
+      'For a meal of several foods, search for all of them in the same step (one call per food, together), not one after another.',
     parameters: obj({ query: str('Words to look for, or "" for the most-logged foods.') }),
   },
   {
@@ -992,13 +995,31 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         return ok(`Saved to the personal food database: ${foodLine(saved)}`);
       }
       case 'food_db_search': {
+        // Forgiving: the user says "FarmCo yogurt", the label said "โยเกิร์ต รสสตรอว์เบอร์รี" (brand FarmCo). Foods
+        // matching more of the words come first; a word also matches by its first three quarters (โยเกิร์ด ~ โยเกิร์ต).
         const q = s('query').toLowerCase();
         const words = q.split(/\s+/).filter(Boolean);
         const all = ctx.store.foodDb(ctx.chatKey);
-        const hits = (words.length ? all.filter((f) => words.every((w) => `${f.name} ${f.brand ?? ''} ${f.barcode ?? ''}`.toLowerCase().includes(w))) : all)
-          .sort((x, y) => y.timesLogged - x.timesLogged)
+        const byUse = (x: { timesLogged: number }, y: { timesLogged: number }) => y.timesLogged - x.timesLogged;
+        if (!words.length) return ok(all.length ? [...all].sort(byUse).slice(0, 15).map(foodLine).join('\n') : 'Nothing in the personal food database yet.');
+        const hit = (hay: string, w: string) => hay.includes(w) || (w.length >= 4 && hay.includes(w.slice(0, Math.ceil(w.length * 0.75))));
+        const scored = all
+          .map((f) => {
+            const hay = `${f.name} ${f.brand ?? ''} ${f.barcode ?? ''}`.toLowerCase();
+            return { f, n: words.filter((w) => hit(hay, w)).length };
+          })
+          .filter((x) => x.n > 0)
+          .sort((a, b) => b.n - a.n || byUse(a.f, b.f))
           .slice(0, 15);
-        return ok(hits.length ? hits.map(foodLine).join('\n') : `Nothing in the personal food database${q ? ` for "${s('query')}"` : ''} yet.`);
+        if (scored.length) {
+          const partly = scored[0].n < words.length ? ` (no food has every word; closest first, check it is the same one)` : '';
+          return ok(`${partly ? `Partial matches for "${s('query')}"${partly}:\n` : ''}${scored.map((x) => foodLine(x.f)).join('\n')}`);
+        }
+        const top = [...all].sort(byUse).slice(0, 10);
+        return ok(
+          `Nothing in the personal food database matches "${s('query')}".` +
+            (top.length ? ` The user's most-logged foods (it may be one of these under another name, e.g. in Thai or English):\n${top.map(foodLine).join('\n')}` : ''),
+        );
       }
       case 'water_log': {
         const presets = ctx.store.settings().waterPresets ?? DEFAULT_PRESETS;
