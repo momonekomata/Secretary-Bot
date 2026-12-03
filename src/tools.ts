@@ -11,7 +11,7 @@ import { barcodeDigits } from './barcode';
 import { foodLine, lookupBarcode } from './fooddb';
 import { usdaLine, usdaSearch } from './nutrition';
 import { fetchThaiFcd, saveThaiFcd, thaiFcdRef } from './thaifcd';
-import { cleanLoan, findLoan, loanLine, loanPaymentNote, loanStatus, setLoan } from './loans';
+import { cleanLoan, findLoan, loanLine, loanPaymentNote, loanPlanText, loanStatus, setLoan } from './loans';
 import { accountLine, accountsLine, accountStatuses, cleanAccountName, findAccount, sameAccount, setAccount, touchedAccounts } from './accounts';
 import { cleanSubscription, monthSummary, nextCharge, setSubscription, subscriptionsText } from './insights';
 import { anchorFromStatement, checkStatement, saveCardStatement, type StatementInput } from './statements';
@@ -510,8 +510,10 @@ const MONEY: ToolSpec[] = [
   {
     name: 'loan_set',
     description:
-      'Save (or update) a loan paid in monthly instalments: car, house, personal. The user is then reminded a few days before each due date until the payment is logged, ' +
-      'and each payment logged for it lowers what is still owed. Give what the user said; to update one field, give the name and that field (others "" or 0 keep). remove: true forgets it.',
+      'Save (or update) a loan paid monthly: car, house, personal, or a revolving credit line paid at the user\'s own pace (a cash card): revolving true, payment = what they pay a month now. ' +
+      'The user is then reminded a few days before each due date until the payment is logged, and each payment logged for it lowers what is still owed ' +
+      '(with a rate on a revolving line, interest builds up by the day and each payment pays it first). With the rate and what is owed, it projects when the loan is paid off. ' +
+      'Give what the user said; to update one field, give the name and that field (others "" or 0 keep). remove: true forgets it.',
     parameters: obj({
       name: str('A short name, e.g. "Car loan" or "House".'),
       lender: str('The bank or lender, or "".'),
@@ -520,8 +522,17 @@ const MONEY: ToolSpec[] = [
       balance: num('The amount still owed today, if the user knows it; -1 if not said.'),
       end: str('The last instalment month, YYYY-MM, or "".'),
       remind_days_before: int('Days before the due date to start reminding (0-14); -1 to keep (default 3).'),
+      rate: num('Interest rate in % a year (e.g. 25 for 25%); -1 if not said.'),
+      revolving: { type: 'string', enum: ['yes', 'no', ''], description: 'yes: a revolving credit line paid at the user\'s pace (cash card); no: fixed instalments; "" to keep.' },
       remove: { type: 'boolean', description: 'Forget this loan instead (its payments stay in the money log).' },
     }),
+  },
+  {
+    name: 'loan_plan',
+    description:
+      'When a saved loan (with its rate and the amount owed) is paid off: at what the user pays a month now, or at another monthly amount ("what if I pay 5,000?"). ' +
+      'Also the least that covers the interest, what pays it off in 12 or 24 months, and how much interest that saves. Quote the figures as given.',
+    parameters: obj({ name: str('The saved loan.'), payment: num('A monthly amount to try in THB; 0 for what they pay now.') }),
   },
   {
     name: 'budget_set',
@@ -1345,6 +1356,8 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
             balance: Number(a.balance) >= 0 && a.balance !== undefined && a.balance !== null ? a.balance : undefined,
             end: s('end'),
             remindDays: Number(a.remind_days_before) >= 0 && a.remind_days_before !== undefined ? a.remind_days_before : undefined,
+            rate: Number(a.rate) > 0 ? a.rate : undefined,
+            revolving: a.revolving === 'yes' ? true : a.revolving === 'no' ? false : undefined,
           },
           old,
           now,
@@ -1352,6 +1365,11 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         if (!loan) return fail(old ? 'Check the values: instalment in THB, due day 1-31, end as YYYY-MM, reminders 0-14 days.' : 'A new loan needs its monthly instalment and due day (1-31).');
         setLoan(ctx.store, ctx.chatKey, loan.name, loan);
         return ok(`Saved. ${loanLine(loanStatus(ctx.store.money(ctx.chatKey), loan, localDay(now, tz)), localDay(now, tz))}\nReminders start ${loan.remindDays ?? 3} day(s) before each due date, until a payment for it is logged.`);
+      }
+      case 'loan_plan': {
+        const loan = findLoan(ctx.store.budget(ctx.chatKey).loans, s('name'));
+        if (!loan) return fail(`No saved loan "${s('name')}". Saved: ${ctx.store.budget(ctx.chatKey).loans?.map((l) => l.name).join(', ') || 'none'}.`);
+        return ok(loanPlanText(ctx.store, ctx.chatKey, loan, localDay(now, tz), Number(a.payment) > 0 ? Number(a.payment) : undefined));
       }
       case 'card_status':
         return ok(cardStatus(ctx.store, ctx.chatKey, localClock(now, tz).day, s('card').slice(0, 60)));

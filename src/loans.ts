@@ -64,7 +64,86 @@ export interface LoanStatus {
   /** The interest part of the payments logged since the balance was given, when known. */
   interestPaid: number;
   done: boolean;
+  /** With an interest rate and the amount owed: when it's paid off at the monthly payment. */
+  plan?: PayoffPlan;
 }
+
+export interface PayoffPlan {
+  /** Monthly payments to go at `payment`; null when it doesn't cover the interest. */
+  months: number | null;
+  /** Interest paid on the way (estimated). */
+  interest: number;
+  /** The due date of the last payment. */
+  lastDue: string | null;
+  payment: number;
+  /** About what a month of interest is now: a payment below it never pays the loan off. */
+  monthInterest: number;
+}
+
+/** Interest by the day at `rate` % a year (how Thai cash cards and personal credit lines charge it). */
+const dayRate = (rate: number) => rate / 100 / 365;
+
+/**
+ * What a revolving line owes today: the balance the user gave, plus interest by the day, each logged payment paying the
+ * interest built up so far before the principal.
+ */
+export function revolvingOwed(balance: number, balanceAt: string, rate: number, pays: Txn[], today: string): { owed: number; interestPaid: number } {
+  let bal = balance;
+  let at = balanceAt.slice(0, 10);
+  let accrued = 0;
+  let interestPaid = 0;
+  for (const p of [...pays].filter((x) => x.ts > balanceAt).sort((a, b) => a.ts.localeCompare(b.ts))) {
+    accrued += bal * dayRate(rate) * Math.max(0, daysBetween(at, p.day));
+    at = p.day > at ? p.day : at;
+    const toInterest = Math.min(p.amount, accrued);
+    interestPaid += toInterest;
+    accrued -= toInterest;
+    bal = Math.max(0, bal - (p.amount - toInterest));
+  }
+  accrued += bal * dayRate(rate) * Math.max(0, daysBetween(at, today));
+  const r = (n: number) => Math.round(n * 100) / 100;
+  return { owed: r(bal + accrued), interestPaid: r(interestPaid) };
+}
+
+/** Month `n` after a due date, on the loan's due day. */
+const dueAfter = (due: string, n: number, dueDay: number) => {
+  const [y, m] = due.split('-').map(Number);
+  return monthDay(y, m - 1 + n, dueDay);
+};
+
+/**
+ * Paying `payment` a month on what's owed at `rate` % a year (a month's interest is a twelfth of a year's): how many
+ * payments, the interest on the way, and the last due date. `firstDue` is the next payment's due date.
+ */
+export function payoffPlan(owed: number, rate: number, payment: number, firstDue: string, dueDay: number): PayoffPlan {
+  const r = rate / 100 / 12;
+  const monthInterest = Math.round(owed * r * 100) / 100;
+  if (owed <= 0) return { months: 0, interest: 0, lastDue: null, payment, monthInterest: 0 };
+  if (payment <= owed * r) return { months: null, interest: 0, lastDue: null, payment, monthInterest };
+  let bal = owed;
+  let interest = 0;
+  let months = 0;
+  while (bal > 0.005 && months < 1200) {
+    const i = bal * r;
+    interest += i;
+    bal = bal + i - payment;
+    months++;
+  }
+  return { months, interest: Math.round(interest * 100) / 100, lastDue: dueAfter(firstDue, months - 1, dueDay), payment, monthInterest };
+}
+
+/** The monthly payment that pays `owed` off in `months` payments at `rate` % a year. */
+export function paymentFor(owed: number, rate: number, months: number): number {
+  const r = rate / 100 / 12;
+  const p = r > 0 ? (owed * r) / (1 - (1 + r) ** -months) : owed / months;
+  return Math.ceil(p);
+}
+
+/** "Sep 2027" / "ก.ย. 2570". */
+export const monthYear = (day: string) => {
+  const [y, m] = day.split('-').map(Number);
+  return lang() === 'th' ? `${MONTHS_TH[m - 1]} ${y + 543}` : `${MONTHS[m - 1]} ${y}`;
+};
 
 export function loanStatus(txns: Txn[], loan: Loan, today: string): LoanStatus {
   const due = currentDue(loan, today);
@@ -85,8 +164,38 @@ export function loanStatus(txns: Txn[], loan: Loan, today: string): LoanStatus {
     left = Math.ceil(owed / loan.payment);
     leftEstimated = true;
   }
-  const done = owed === 0 || (loan.end !== undefined && left === 0);
-  return { loan, due, paid: Math.round(paid * 100) / 100, owed, left, leftEstimated, interestPaid: Math.round(interestPaid * 100) / 100, done };
+  // A revolving line: interest builds up by the day, and each payment pays it first.
+  let owedNow = owed;
+  let interestNow = interestPaid;
+  if (loan.revolving && loan.rate !== undefined && loan.balance !== undefined && loan.balanceAt) {
+    const r = revolvingOwed(loan.balance, loan.balanceAt, loan.rate, pays, today);
+    owedNow = r.owed;
+    interestNow = r.interestPaid;
+  }
+  let plan: PayoffPlan | undefined;
+  if (loan.rate !== undefined && owedNow !== null && owedNow > 0 && !(loan.end && !loan.revolving)) {
+    // The next payment is this due date's, unless it's paid; then next month's.
+    const next = paid > 0 ? dueAfter(due, 1, loan.dueDay) : due;
+    plan = payoffPlan(owedNow, loan.rate, loan.payment, next, loan.dueDay);
+    left = plan.months;
+    leftEstimated = true;
+  }
+  const done = owedNow === 0 || (loan.end !== undefined && left === 0);
+  return { loan, due, paid: Math.round(paid * 100) / 100, owed: owedNow, left, leftEstimated, interestPaid: Math.round(interestNow * 100) / 100, done, ...(plan ? { plan } : {}) };
+}
+
+/** One sentence on a payoff plan. */
+export function planText(p: PayoffPlan): string {
+  if (p.months === null)
+    return t(
+      `⚠️ ${baht(p.payment)} a month doesn't cover the interest (about ${baht(p.monthInterest)} a month), so it never gets paid off: pay more than that.`,
+      `⚠️ เดือนละ ${baht(p.payment)} ไม่พอค่าดอกเบี้ย (ประมาณเดือนละ ${baht(p.monthInterest)}) ยอดจะไม่ลดลงเลย ต้องจ่ายมากกว่านี้`,
+    );
+  if (!p.lastDue) return '';
+  return t(
+    `at ${baht(p.payment)} a month: paid off around ${monthYear(p.lastDue)} (${p.months} payment(s), about ${baht(Math.round(p.interest))} interest)`,
+    `จ่ายเดือนละ ${baht(p.payment)}: หมดประมาณ ${monthYear(p.lastDue)} (${p.months} งวด ดอกเบี้ยรวมประมาณ ${baht(Math.round(p.interest))})`,
+  );
 }
 
 export function loanStatuses(store: Store, chatKey: string, today: string): LoanStatus[] {
@@ -109,15 +218,17 @@ export function loanLine(s: LoanStatus, today: string): string {
     s.owed !== null && !s.done
       ? t(` · ${baht(Math.round(s.owed))} left`, ` · คงเหลือ ${baht(Math.round(s.owed))}`)
       : '';
-  const left =
-    s.left !== null && !s.done
+  const left = s.plan
+    ? ` · ${planText(s.plan)}`
+    : s.left !== null && !s.done
       ? s.leftEstimated
         ? t(` (about ${s.left} payment(s), not counting interest)`, ` (ประมาณ ${s.left} งวด ไม่รวมดอกเบี้ย)`)
         : t(` (${s.left} payment(s) to go)`, ` (อีก ${s.left} งวด)`)
       : '';
+  const rate = s.loan.rate !== undefined && s.owed !== null && !s.done ? t(` at ${s.loan.rate}% a year`, ` ดอกเบี้ย ${s.loan.rate}% ต่อปี`) : '';
   return t(
-    `🏛️ ${s.loan.name}: ${baht(s.loan.payment)} due ${shortDay(s.due)}: ${state}${owed}${left}`,
-    `🏛️ ${s.loan.name}: งวดละ ${baht(s.loan.payment)} ครบกำหนด ${shortDay(s.due)}: ${state}${owed}${left}`,
+    `🏛️ ${s.loan.name}: ${baht(s.loan.payment)} due ${shortDay(s.due)}: ${state}${owed}${rate}${left}`,
+    `🏛️ ${s.loan.name}: ${s.loan.revolving ? 'เดือนละ' : 'งวดละ'} ${baht(s.loan.payment)} ครบกำหนด ${shortDay(s.due)}: ${state}${owed}${rate}${left}`,
   );
 }
 
@@ -161,7 +272,7 @@ export function loanPaymentNote(store: Store, chatKey: string, payment: Txn, tod
 
 /** Cleans a loan from the user or the app. Null when it can't be used. */
 export function cleanLoan(
-  input: { name: unknown; payment: unknown; dueDay: unknown; balance?: unknown; end?: unknown; remindDays?: unknown; lender?: unknown },
+  input: { name: unknown; payment: unknown; dueDay: unknown; balance?: unknown; end?: unknown; remindDays?: unknown; lender?: unknown; rate?: unknown; revolving?: unknown },
   old: Loan | undefined,
   now: Date,
 ): Loan | null {
@@ -178,6 +289,11 @@ export function cleanLoan(
   if (balance !== undefined && !(balance >= 0 && balance < 1_000_000_000)) return null;
   if (remind !== undefined && !(Number.isInteger(remind) && remind >= 0 && remind <= 14)) return null;
   if (end && !/^\d{4}-(0[1-9]|1[0-2])$/.test(end)) return null;
+  // The interest rate, % a year: a number, -1 or "off" to remove it, or nothing to keep.
+  const rawRate = input.rate === undefined || input.rate === null || input.rate === '' ? undefined : String(input.rate).replace(/[%\s]/g, '');
+  const rate = rawRate === undefined ? old?.rate : rawRate === 'off' || Number(rawRate) < 0 ? undefined : Number(rawRate);
+  if (rate !== undefined && !(rate >= 0 && rate <= 100)) return null;
+  const revolving = input.revolving === undefined || input.revolving === null || input.revolving === '' ? old?.revolving : input.revolving === true || input.revolving === 'true';
   const next: Loan = { name, payment: Math.round(payment * 100) / 100, dueDay };
   const keep = <K extends keyof Loan>(k: K, v: Loan[K] | undefined) => (v !== undefined ? (next[k] = v) : undefined);
   keep('lender', lender || old?.lender);
@@ -188,7 +304,9 @@ export function cleanLoan(
     next.balance = old.balance;
     next.balanceAt = old.balanceAt;
   }
-  keep('end', end || old?.end);
+  keep('end', revolving ? undefined : end || old?.end);
+  if (rate !== undefined) next.rate = Math.round(rate * 100) / 100;
+  if (revolving) next.revolving = true;
   const r = remind ?? old?.remindDays;
   if (r !== undefined && r !== DEFAULT_LOAN_REMIND_DAYS) next.remindDays = r;
   return next;
@@ -198,4 +316,34 @@ export function cleanLoan(
 export function setLoan(store: Store, chatKey: string, name: string, loan: Loan | null) {
   const rest = (store.budget(chatKey).loans ?? []).filter((l) => norm(l.name) !== norm(findLoan(store.budget(chatKey).loans, name)?.name ?? name));
   store.updateBudget(chatKey, { loans: loan ? [...rest, loan] : rest.length ? rest : undefined });
+}
+
+/**
+ * For the AI: when a loan is paid off at what the user pays now or at `payment`, the least that covers the interest, what
+ * pays it off in 12 and 24 months, and the interest each way.
+ */
+export function loanPlanText(store: Store, chatKey: string, loan: Loan, today: string, payment?: number): string {
+  const s = loanStatus(store.money(chatKey), loan, today);
+  if (s.owed === null) return `${loan.name}: what is owed isn't saved. Ask the user and save it with loan_set (balance).`;
+  if (loan.rate === undefined) return `${loan.name}: the interest rate isn't saved. Ask the user (% a year) and save it with loan_set (rate).`;
+  if (s.owed <= 0) return `${loan.name} is paid off.`;
+  const next = s.paid > 0 ? dueAfter(s.due, 1, loan.dueDay) : s.due;
+  const at = (p: number) => payoffPlan(s.owed!, loan.rate!, p, next, loan.dueDay);
+  const now = at(loan.payment);
+  const lines = [
+    `${loan.name}: ${baht(s.owed)} owed now${loan.revolving ? ' (with the interest built up since the last payment)' : ''}, at ${loan.rate}% a year; about ${baht(now.monthInterest)} of interest a month at this balance.`,
+    `Paying ${baht(loan.payment)} a month (what the user pays now): ${planText(now)}.`,
+  ];
+  if (payment && payment !== loan.payment) {
+    const alt = at(payment);
+    lines.push(`Paying ${baht(payment)} a month instead: ${planText(alt)}.`);
+    if (alt.months !== null && now.months !== null) lines.push(`That is ${now.months - alt.months} payment(s) ${alt.months < now.months ? 'sooner' : 'later'} and ${baht(Math.abs(Math.round(now.interest - alt.interest)))} ${alt.interest < now.interest ? 'less' : 'more'} interest.`);
+  }
+  for (const months of [12, 24]) {
+    const p = paymentFor(s.owed, loan.rate, months);
+    const plan = at(p);
+    lines.push(`To pay it off in ${months} months: about ${baht(p)} a month (about ${baht(Math.round(plan.interest))} interest${now.months !== null ? `, ${baht(Math.abs(Math.round(now.interest - plan.interest)))} ${plan.interest < now.interest ? 'less' : 'more'} than now` : ''}).`);
+  }
+  lines.push('Estimates: a month of interest is taken as a twelfth of a year\'s; the bank counts it by the day, so its figures differ a little.');
+  return lines.join('\n');
 }
