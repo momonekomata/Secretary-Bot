@@ -569,6 +569,12 @@ Drive, only from Samsung Health.
 2. Upload the .zip or .rar to Google Drive.
 3. Send `/healthimport`. It runs in the background and posts progress; `/healthimport status` checks on it.
 
+For most data the import only fills in what's missing. Steps and calories are different: for every finished day in
+the export they are set to Samsung Health's own figures (the numbers the app shows), replacing what was there. The
+day the export was made is left alone, because it isn't over. These figures stay: later Health Sync uploads don't
+change them, and a Health Connect export can still revise the steps but not the calories, since its calories are
+Google Fit's estimate (a fixed amount a day plus workouts), not the watch's measurement.
+
 On top of the live data types, the import also brings in:
 - HRV, breathing rate and stress
 - floors climbed and water

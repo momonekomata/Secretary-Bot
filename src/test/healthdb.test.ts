@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HealthData, HealthDb, history } from '../healthdb';
-import { exportType, extract, formatReport, SamsungImporter } from '../samsungexport';
+import { exportType, extract, formatReport, SamsungImporter, samsungTotals } from '../samsungexport';
 import { Store } from '../store';
 import { runTool } from '../tools';
 import { NOW, testConfig } from './helpers';
@@ -145,5 +145,37 @@ describe('export file variants', () => {
     const text = formatReport({ file: 'x.rar', ...report }, 1);
     expect(text).toContain('• weight: 1 rows, 1 days');
     expect(text).toContain('• tracker.heart_rate: 1 rows, 0 days\n   columns: odd_time, bpm');
+  });
+});
+
+describe("Samsung Health's own steps and calories", () => {
+  const records = {
+    '2026-03-09': { steps: 4000, energy: { active: 300, resting: 2000, total: 2300 } },
+    '2026-03-10': { steps: 5200, energy: { active: 350, resting: 2010, total: 2360 } },
+    '2026-03-11': { steps: 900, energy: { active: 40, resting: 800, total: 840 } }, // the day the export was made
+    '2026-03-08': { steps: 0, energy: { active: 20, resting: 0, total: 20 } },
+  };
+
+  it('are taken for every finished day of the export, not the day it was made', () => {
+    expect(samsungTotals(records, '2026-03-11')).toEqual({
+      '2026-03-09': { steps: 4000, energy: records['2026-03-09'].energy, energyFrom: 'samsung' },
+      '2026-03-10': { steps: 5200, energy: records['2026-03-10'].energy, energyFrom: 'samsung' },
+    });
+  });
+
+  it('replace what the history has, and stay when Health Sync or a Health Connect export come later', () => {
+    const db = new HealthDb(null);
+    db.merge({ '2026-03-10': { source: 'healthsync', steps: 5100, energy: { active: 200, resting: 1900, total: 2100 } } }, true);
+    expect(db.confirm(samsungTotals(records, '2026-03-11'))).toBe(2);
+    expect(db.get('2026-03-10')).toMatchObject({ steps: 5200, energy: { active: 350, resting: 2010, total: 2360 } });
+    expect(db.get('2026-03-09')).toMatchObject({ steps: 4000, energy: { total: 2300 } });
+
+    db.merge({ '2026-03-10': { source: 'healthsync', steps: 5100, energy: { active: 200, resting: 1900, total: 2100 } } }, true);
+    // A Health Connect export may revise the steps (they are Samsung Health's too) but its calories are an estimate.
+    expect(db.confirm({ '2026-03-10': { steps: 5230, energy: { active: 200, resting: 1905, total: 2105 } } })).toBe(1);
+    expect(db.get('2026-03-10')).toMatchObject({ steps: 5230, energy: { active: 350, resting: 2010, total: 2360 } });
+    // A newer Samsung Health export replaces them again.
+    db.confirm({ '2026-03-10': { energy: { active: 360, resting: 2010, total: 2370 }, energyFrom: 'samsung' } });
+    expect(db.get('2026-03-10')!.energy!.total).toBe(2370);
   });
 });

@@ -4,12 +4,17 @@ import type { DaySummary, Energy, HealthSync } from './healthsync';
 import { localDay } from './time';
 
 /**
- * Totals of a finished day confirmed by the phone's Health Connect export. They win over what Health Sync's files
- * said, which are sometimes written before the day's last data is in.
+ * Totals of a finished day confirmed by an export from the phone (Health Connect's, or Samsung Health's own). They
+ * win over what Health Sync's files said, which are sometimes written before the day's last data is in.
  */
 export interface Confirmed {
   steps?: number;
   energy?: Energy;
+  /**
+   * Set when the calories are Samsung Health's own (its "Download personal data" export): the watch's measurement.
+   * A Health Connect export only has Google Fit's estimate, so it doesn't replace them.
+   */
+  energyFrom?: 'samsung';
 }
 
 /** One day of health data as stored in data/healthdb.json. */
@@ -89,7 +94,9 @@ export class HealthDb {
     for (const [day, c] of Object.entries(totals)) {
       if (c.steps == null && !c.energy) continue;
       const old = this.db.days[day] ?? {};
-      const confirmed = { ...old.confirmed, ...c };
+      const keepEnergy = old.confirmed?.energyFrom === 'samsung' && c.energyFrom !== 'samsung';
+      const confirmed: Confirmed = { ...old.confirmed, ...c, ...(keepEnergy ? { energy: old.confirmed!.energy, energyFrom: 'samsung' as const } : {}) };
+      if (!confirmed.energyFrom) delete confirmed.energyFrom;
       const next = applyConfirmed({ ...old, confirmed }, confirmed);
       if (next.steps !== old.steps || JSON.stringify(next.energy) !== JSON.stringify(old.energy)) changed++;
       this.db.days[day] = next;
