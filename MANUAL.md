@@ -588,9 +588,10 @@ the bot reads the newest export every night at the cleanup time (03:00) and fill
 - For older days it only fills in what's missing: days that already have data from Health Sync or a Samsung export
   keep their values.
 - For the 7 finished days before the export was made, it also corrects what is there: steps become Samsung Health's
-  total, and calories are replaced when the day only had its activity counted (no resting calories). Health Sync's
-  files are sometimes written before the day's last data is in, and totals can be revised a day or two later, so
-  every export re-checks that whole week. A later Health Sync reading doesn't undo a correction.
+  total, and calories become the export's whole-day total (one app's records covering the full day). Health Sync's
+  files are sometimes written before the day's last data is in, and its calorie figure counts a workout once for
+  every app that recorded it. Totals can also be revised a day or two later, so every export re-checks that whole
+  week. A later Health Sync reading doesn't undo a correction.
 
 ---
 

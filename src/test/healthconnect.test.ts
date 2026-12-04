@@ -41,7 +41,7 @@ function makeExport(path: string, apps?: Record<number, string>) {
   }
   db.exec(`
     create table steps_record_table (local_date integer, app_info_id integer, count integer);
-    create table total_calories_burned_record_table (local_date integer, app_info_id integer, energy real);
+    create table total_calories_burned_record_table (local_date integer, app_info_id integer, energy real, start_time integer, end_time integer);
     create table active_calories_burned_record_table (local_date integer, app_info_id integer, energy real);
     create table heart_rate_record_table (row_id integer primary key, local_date integer, app_info_id integer);
     create table heart_rate_record_series_table (parent_key integer, epoch_millis integer, beats_per_minute integer);
@@ -62,7 +62,7 @@ function makeExport(path: string, apps?: Record<number, string>) {
   // Steps: app 1 counted 5,000; app 2 counted 3,000 + 5,000 = 8,000. The day is 8,000, not 13,000.
   run('insert into steps_record_table values (?, ?, ?)', [d1, 1, 5000], [d1, 2, 3000], [d1, 2, 5000]);
   // Energy in small calories: 2,100 kcal total, 400 kcal active.
-  run('insert into total_calories_burned_record_table values (?, ?, ?)', [d1, 1, 2_100_000], [d1, 2, 1_500_000]);
+  run('insert into total_calories_burned_record_table values (?, ?, ?, ?, ?)', [d1, 1, 2_100_000, d1 * 86_400_000, (d1 + 1) * 86_400_000], [d1, 2, 1_500_000, d1 * 86_400_000, d1 * 86_400_000 + 3_600_000]);
   run('insert into active_calories_burned_record_table values (?, ?, ?)', [d1, 1, 400_000]);
   // Heart rate: app 1 has three samples, app 2 one; app 1 is used.
   run('insert into heart_rate_record_table values (?, ?, ?)', [1, d1, 1], [2, d1, 2]);
@@ -140,7 +140,7 @@ describe('Health Connect export', () => {
     expect(text).toContain('History now covers 2 days.');
   });
 
-  it("corrects the week before the export: Samsung Health's steps, and calories when the day had no whole-day figure", () => {
+  it("corrects the week before the export: Samsung Health's steps and the whole-day calorie total", () => {
     const dir = tempDir();
     const file = join(dir, 'health_connect_export.db');
     makeExport(file, { 1: 'com.sec.android.app.shealth', 2: 'com.example.other' });
@@ -153,18 +153,28 @@ describe('Health Connect export', () => {
     expect([...confirmed]).toEqual([D1]);
 
     const db = new HealthDb(null);
-    db.merge({ [D1]: { source: 'healthsync', steps: 1234, energy: { active: 400, resting: 0, total: 400 } } }, true);
+    db.merge({ [D1]: { source: 'healthsync', steps: 1234, energy: { active: 60, resting: 900, total: 960 } } }, true);
     const report = importHealthConnect(dir, db, 'Asia/Bangkok');
     expect(report.corrected).toBe(1);
     expect(db.get(D1)!.steps).toBe(5000);
     expect(db.get(D1)!.energy).toEqual({ active: 400, resting: 1700, total: 2100 });
     expect(formatHealthConnectReport(report, db.size)).toContain('Corrected 1 of the last 7 days from this export (steps, calories).');
 
-    // A later Health Sync reading doesn't undo it; calories with a whole-day figure of their own are kept.
+    // A later Health Sync reading doesn't undo it.
     db.merge({ [D1]: { source: 'healthsync', steps: 1300, energy: { active: 450, resting: 1600, total: 2050 } } }, true);
     expect(db.get(D1)!.steps).toBe(5000);
-    expect(db.get(D1)!.energy).toEqual({ active: 450, resting: 1600, total: 2050 });
+    expect(db.get(D1)!.energy).toEqual({ active: 400, resting: 1700, total: 2100 });
     expect(importHealthConnect(dir, db, 'Asia/Bangkok').corrected).toBe(0); // same export again: nothing to change
+
+    // Calories whose records don't cover the whole day yet (the last part is written late) are left for the next export.
+    const part = new DatabaseSync(file);
+    part.exec('update total_calories_burned_record_table set end_time = start_time + 36000000');
+    part.close();
+    madeOn('2026-03-11T18:30:00Z');
+    const early = new HealthDb(null);
+    early.merge({ [D1]: { source: 'healthsync', steps: 1234, energy: { active: 60, resting: 900, total: 960 } } }, true);
+    expect(importHealthConnect(dir, early, 'Asia/Bangkok').corrected).toBe(1); // the steps
+    expect(early.get(D1)!.energy!.total).toBe(960);
 
     // An export made more than a week after a day leaves that day alone.
     const old = new HealthDb(null);
