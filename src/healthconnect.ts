@@ -39,6 +39,8 @@ const STEP_AUTHORITY = 'com.sec.android.app.shealth';
 
 /** An export corrects this many finished days before the day it was made. */
 const CORRECT_DAYS = 7;
+/** An app's calorie records cover the whole day when they span at least this long. */
+const WHOLE_DAY_MS = 23 * 3_600_000;
 
 /** 1 W = 20.65 kcal a day. */
 const WATTS_TO_KCAL_DAY = 20.65;
@@ -62,9 +64,10 @@ type Row = Record<string, number | string | null>;
 
 /**
  * Reads the export database into per-day records. `confirmedSteps`, when given, receives the days whose steps are
- * Samsung Health's own total.
+ * Samsung Health's own total; `wholeDayEnergy` the days whose calorie total is one app's records covering the whole
+ * day (apps that only record workouts, or a day whose last part isn't written yet, don't count).
  */
-export function readHealthConnect(dbPath: string, confirmedSteps?: Set<string>): Record<string, DayRecord> {
+export function readHealthConnect(dbPath: string, confirmedSteps?: Set<string>, wholeDayEnergy?: Set<string>): Record<string, DayRecord> {
   const db = new (sqlite().DatabaseSync)(dbPath, { readOnly: true });
   try {
     const has = new Set((db.prepare("select name from sqlite_master where type='table'").all() as Row[]).map((r) => String(r.name)));
@@ -97,7 +100,10 @@ export function readHealthConnect(dbPath: string, confirmedSteps?: Set<string>):
       }
     }
 
-    const totals = has.has('total_calories_burned_record_table') ? bestPerDay(all('select local_date d, app_info_id a, sum(energy) e from total_calories_burned_record_table group by d, a'), 'e') : new Map();
+    const timed = has.has('total_calories_burned_record_table') && ['start_time', 'end_time'].every((c) => all('pragma table_info(total_calories_burned_record_table)').some((r) => r.name === c));
+    const totals = has.has('total_calories_burned_record_table')
+      ? bestPerDay(all(`select local_date d, app_info_id a, sum(energy) e${timed ? ', max(end_time) - min(start_time) span' : ''} from total_calories_burned_record_table group by d, a`), 'e')
+      : new Map();
     const actives = has.has('active_calories_burned_record_table') ? bestPerDay(all('select local_date d, app_info_id a, sum(energy) e from active_calories_burned_record_table group by d, a'), 'e') : new Map();
     for (const day of new Set([...totals.keys(), ...actives.keys()])) {
       const total = totals.has(day) ? Number(totals.get(day)!.e) / 1000 : NaN;
@@ -106,6 +112,7 @@ export function readHealthConnect(dbPath: string, confirmedSteps?: Set<string>):
       const a = Math.round(active > 0 ? active : 0);
       const tot = Math.round(total > 0 ? total : a);
       get(day).energy = { active: a, resting: Math.max(0, tot - a), total: tot };
+      if (total > 0 && Number(totals.get(day)!.span) >= WHOLE_DAY_MS) wholeDayEnergy?.add(day);
     }
 
     if (has.has('heart_rate_record_series_table') && has.has('heart_rate_record_table')) {
@@ -289,8 +296,8 @@ export function whyNoExport(dir: string): string {
 
 /**
  * Reads the newest export in `dir` and adds its days to the health history, filling gaps. The finished days of the
- * week before the export was made are also corrected from it: steps to Samsung Health's own total, and calories when
- * the day had no whole-day figure. Each export re-checks that whole week, because totals are sometimes revised later.
+ * week before the export was made are also corrected from it: steps to Samsung Health's own total, and calories to
+ * the export's whole-day total. Each export re-checks that whole week, because totals are sometimes revised later.
  */
 export function importHealthConnect(dir: string, db: HealthDb, timeZone = 'UTC'): HealthConnectReport {
   const file = newestExport(dir);
@@ -305,7 +312,8 @@ export function importHealthConnect(dir: string, db: HealthDb, timeZone = 'UTC')
       writeFileSync(dbPath, data);
     }
     const confirmedSteps = new Set<string>();
-    const records = readHealthConnect(dbPath, confirmedSteps);
+    const wholeDayEnergy = new Set<string>();
+    const records = readHealthConnect(dbPath, confirmedSteps, wholeDayEnergy);
     db.merge(records, false);
     const made = statSync(file).mtime;
     const totals: Record<string, Confirmed> = {};
@@ -315,7 +323,7 @@ export function importHealthConnect(dir: string, db: HealthDb, timeZone = 'UTC')
       if (!rec) continue;
       totals[day] = {
         ...(confirmedSteps.has(day) && rec.steps != null ? { steps: rec.steps } : {}),
-        ...(rec.energy && rec.energy.resting > 0 ? { energy: rec.energy } : {}),
+        ...(rec.energy && wholeDayEnergy.has(day) ? { energy: rec.energy } : {}),
       };
     }
     const corrected = db.confirm(totals);

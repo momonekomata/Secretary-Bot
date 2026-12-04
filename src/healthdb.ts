@@ -16,14 +16,14 @@ export interface Confirmed {
 export type DayRecord = Partial<Omit<DaySummary, 'day'>> & { source?: string; confirmed?: Confirmed };
 
 /**
- * A day with its confirmed totals applied: the steps always, the calories only when the day has no whole-day figure
- * of its own (no resting calories, i.e. only the activity was counted).
+ * A day with its confirmed totals applied. Health Sync's calorie figure adds up every app's records as they stood at
+ * its last upload (workouts several times over, the end of the day often missing), so the export's total wins.
  */
 export function applyConfirmed<T extends { steps?: number | null; energy?: Energy | null }>(rec: T, confirmed: Confirmed | undefined): T {
   if (!confirmed) return rec;
   const out = { ...rec };
   if (confirmed.steps != null) out.steps = confirmed.steps;
-  if (confirmed.energy && !(rec.energy && rec.energy.resting > 0)) out.energy = confirmed.energy;
+  if (confirmed.energy) out.energy = confirmed.energy;
   return out;
 }
 
