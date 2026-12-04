@@ -19,14 +19,18 @@ export function waterCard(w, { link = false } = {}) {
     <div class="value"><span class="water-ml">${esc(fmtMl(w.ml))}</span> <small>${esc(T('ofGoal', { n: fmtMl(w.goal) }))}</small></div>
     <div class="water-meter">${meter(Math.min(w.ml, w.goal), w.goal, T('water'), { goal: true })}</div><div class="water-status">${status(w)}</div>
     <div class="water-buttons">${buttons}</div>
-    <form class="inline water-custom"><input name="ml" type="number" inputmode="numeric" min="1" max="3000" step="10" placeholder="${esc(T('customMl'))}" aria-label="${esc(T('customMl'))}"><button class="btn ghost" type="submit">＋ ml</button></form></section>`;
+    <form class="inline water-custom"><input name="ml" type="number" inputmode="numeric" min="1" max="3000" step="1" placeholder="${esc(T('customMl'))}" aria-label="${esc(T('customMl'))}"><button class="btn ghost" type="submit">＋ ml</button></form></section>`;
 }
 
 /** Wires the card's buttons. `onChange` runs after each logged drink (e.g. to redraw a chart). */
 export function bindWater(root, onChange) {
   const card = root.querySelector('.card.water');
   if (!card) return;
+  // One drink at a time: a second tap while the first is being saved doesn't log it twice.
+  let busy = false;
   const add = async (ml, label) => {
+    if (busy) return;
+    busy = true;
     try {
       const w = await api('/water', { method: 'POST', body: { ml, label } });
       card.querySelector('.water-ml').textContent = fmtMl(w.ml);
@@ -37,6 +41,8 @@ export function bindWater(root, onChange) {
       onChange?.();
     } catch (e) {
       toast(e.message);
+    } finally {
+      busy = false;
     }
   };
   card.querySelectorAll('.water-add').forEach((b) => b.addEventListener('click', () => add(Number(b.dataset.ml), b.dataset.label)));
