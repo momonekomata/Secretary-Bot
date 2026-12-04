@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Google } from './google';
-import type { DayRecord, HealthDb } from './healthdb';
+import type { Confirmed, DayRecord, HealthDb } from './healthdb';
 import { splitCsvLine, type Workout } from './healthsync';
 import { t } from './i18n';
 import { localDay } from './time';
@@ -69,6 +69,25 @@ export interface ImportReport {
   to: string;
   /** Most recent height in the export, for the body profile. */
   latestHeightCm?: number;
+  /** Days whose steps or calories were changed to Samsung Health's own figures. */
+  corrected?: number;
+}
+
+/**
+ * Samsung Health's own steps and calories for the finished days of an export (every day before `exportDay`, the day
+ * the export was made, which is still running). These are the numbers the Samsung Health app shows, so they replace
+ * whatever the history has for those days.
+ */
+export function samsungTotals(records: Record<string, DayRecord>, exportDay: string): Record<string, Confirmed> {
+  const totals: Record<string, Confirmed> = {};
+  for (const [day, rec] of Object.entries(records)) {
+    if (day >= exportDay) continue;
+    const c: Confirmed = {};
+    if (rec.steps != null && rec.steps > 0) c.steps = rec.steps;
+    if (rec.energy && rec.energy.total > 0 && rec.energy.resting > 0) Object.assign(c, { energy: rec.energy, energyFrom: 'samsung' });
+    if (c.steps != null || c.energy) totals[day] = c;
+  }
+  return totals;
 }
 
 /** Per-day accumulator while reading. */
@@ -196,7 +215,7 @@ export class SamsungImporter {
         if (staged > 0) rec.sleep.asleepMin = staged;
       }
       rec.source = 'samsung-export';
-      records[day] = rec;
+      if (day >= '2000-01-01') records[day] = rec; // a row with an empty time lands on 1970
     }
     const sorted = Object.keys(records).sort();
     const latestHeightCm = [...sorted].reverse().map((d) => records[d].extra?.heightCm).find((h) => !!h);
@@ -590,8 +609,10 @@ export async function importFromDrive(google: Google, db: HealthDb, timeZone: st
       step(`📖 Reading ${i} of ${n}: ${label(type)}…`, `📖 กำลังอ่านไฟล์ที่ ${i} จาก ${n}: ${label(type)}…`, true),
     );
     db.merge(records, false);
+    const made = new Date(file.modifiedTime || Date.now());
+    const corrected = db.confirm(samsungTotals(records, localDay(Number.isFinite(made.getTime()) ? made : new Date(), timeZone)));
     db.noteImport(file.name, Object.keys(records));
-    return { file: file.name, ...report };
+    return { file: file.name, ...report, corrected };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -616,6 +637,9 @@ export function formatReport(r: ImportReport, dbDays: number): string {
     r.days
       ? t(`${r.days} days of data, ${r.from} to ${r.to}. The history now covers ${dbDays} days.`, `ข้อมูล ${r.days} วัน ตั้งแต่ ${r.from} ถึง ${r.to} ตอนนี้ประวัติครอบคลุม ${dbDays} วัน`)
       : t('No usable data found.', 'ไม่พบข้อมูลที่ใช้ได้'),
+    r.corrected
+      ? t(`Steps or calories corrected to Samsung Health's own figures on ${r.corrected} days.`, `แก้ไขก้าวเดินหรือแคลอรี่ให้ตรงกับ Samsung Health แล้ว ${r.corrected} วัน`)
+      : '',
     ...types,
     r.skipped.length ? t(`Not used (${r.skipped.length} files): ${skipped}`, `ไม่ได้ใช้ (${r.skipped.length} ไฟล์): ${skipped}`) : '',
   ]
