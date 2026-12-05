@@ -42,6 +42,12 @@ const FILES: Record<string, { folder: string; text: string }> = {
     text: 'Date,Time,Duration in seconds,Sleep stage  \n2026.11.06 00:00:00,00:00:00,3600,deep  \n2026.11.06 01:00:00,01:00:00,600,awake  \n2026.11.06 01:10:00,01:10:00,5400,rem  \n2026.11.06 02:40:00,02:40:00,10800,light  \n',
   },
   'Sleep 2026.11.06 00:00:00 Health Connect.csv': { folder: 'sleep', text: 'Date,Time,Duration in seconds,Sleep stage  \n2026.11.06 00:00:00,00:00:00,99999,light  \n' },
+  // A night with wake-ups: Samsung Health writes a file per sleep session; the day's Health Connect file has the same sleep.
+  'Sleep 2026.11.10 01.30 Samsung Health.csv': { folder: 'sleep', text: 'Date,Time,Duration in seconds,Sleep stage\n2026.11.10 01:30:00,x,3600,light\n2026.11.10 02:30:00,x,1800,deep\n2026.11.10 03:00:00,x,1800,rem\n' },
+  'Sleep 2026.11.10 04.20 Samsung Health.csv': { folder: 'sleep', text: 'Date,Time,Duration in seconds,Sleep stage\n2026.11.10 04:20:00,x,1200,light\n2026.11.10 04:40:00,x,300,awake\n' },
+  'Sleep 2026.11.10 06.30 Samsung Health.csv': { folder: 'sleep', text: 'Date,Time,Duration in seconds,Sleep stage\n2026.11.10 06:30:00,x,2400,light\n' },
+  'Sleep 2026.11.10 00.00 Health Connect.csv': { folder: 'sleep', text: 'Date,Time,Duration in seconds,Sleep stage\n2026.11.10 01:30:00,x,3600,light\n2026.11.10 02:30:00,x,1800,deep\n' },
+  'Sleep 2026.11.11 00.00 Health Connect.csv': { folder: 'sleep', text: 'Date,Time,Duration in seconds,Sleep stage\n2026.11.11 02:00:00,x,7200,light\n' },
 };
 
 const FOLDER_NAMES: Record<string, string> = {
@@ -148,6 +154,13 @@ describe('steps from Health Sync files', () => {
 });
 
 describe('Health Sync', () => {
+  it('reads every sleep session of a night with wake-ups, and the Health Connect file only when there are none', async () => {
+    const { google } = fakeDrive();
+    // 60 + 30 + 30 asleep in the first session, 20 in the second, 40 in the third: 180 min, not just the last 40.
+    expect((await new HealthSync(google).day('2026-11-10')).sleep).toMatchObject({ asleepMin: 180, awakeMin: 5, deepMin: 30, remMin: 30, bedtime: '01:30', wake: '07:10' });
+    expect((await new HealthSync(google).day('2026-11-11')).sleep).toMatchObject({ asleepMin: 120, bedtime: '02:00' });
+  });
+
   it('drops the repeated segments in Health Connect sleep files', () => {
     const rows = parseCsv(
       'Date,Time,Duration in seconds,Sleep stage\n2026.11.09 06:05:00,x,1050,light\n2026.11.09 06:22:30,x,90,awake\n2026.11.09 06:05:00,x,1049,light\n2026.11.09 06:22:29,x,0,light\n2026.11.09 06:22:30,x,89,awake\n',

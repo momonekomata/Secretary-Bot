@@ -302,17 +302,36 @@ export class HealthSync {
     return (await this.dailyFile(kind, day))?.rows ?? null;
   }
 
-  /** Like daily(), and whether the file came from Health Connect (all apps mixed) rather than Samsung Health. */
-  private async dailyFile(kind: Kind, day: string): Promise<{ rows: Row[]; healthConnect: boolean } | null> {
+  /** A day's files in a folder ("Sleep 2026.12.05 …"), newest first; not the 30-day "… 2026.11.05-2026.12.05 …" ones. */
+  private async dayFiles(kind: Kind, day: string): Promise<{ id: string; name: string }[]> {
     const folder = (await this.folderIds())[kind];
-    if (!folder) return null;
+    if (!folder) return [];
     const prefix = `${FOLDERS[kind]} ${hsDate(day)}`;
-    const files = (await this.google.listFiles(`'${folder}' in parents and name contains '${prefix}' and trashed = false`, 'modifiedTime desc', 10)).filter(
+    return (await this.google.listFiles(`'${folder}' in parents and name contains '${prefix}' and trashed = false`, 'modifiedTime desc', 20)).filter(
       (f) => f.name.startsWith(prefix) && f.name.endsWith('.csv') && !f.name.startsWith(`${prefix}-`),
     );
+  }
+
+  /** Like daily(), and whether the file came from Health Connect (all apps mixed) rather than Samsung Health. */
+  private async dailyFile(kind: Kind, day: string): Promise<{ rows: Row[]; healthConnect: boolean } | null> {
+    const files = await this.dayFiles(kind, day);
     const file = files.find((f) => f.name.includes('Samsung Health')) ?? files[0];
     if (!file) return null;
     return { rows: parseCsv(await this.google.downloadText(file.id)), healthConnect: !file.name.includes('Samsung Health') };
+  }
+
+  /**
+   * Sleep started on a day. Samsung Health writes one file per sleep session, named by when it started ("Sleep
+   * <day> 01.00 …", "… 03.30 …", "… 06.00 …" after waking in the night), so all of them are read; reading one gave
+   * only the last part of the night. Without Samsung Health files, the day's Health Connect file (never both: they
+   * hold the same sleep).
+   */
+  private async sleepRows(day: string): Promise<Row[] | null> {
+    const files = await this.dayFiles('sleep', day);
+    const samsung = files.filter((f) => f.name.includes('Samsung Health'));
+    const read = samsung.length ? samsung : files.slice(0, 1);
+    if (!read.length) return null;
+    return (await Promise.all(read.map(async (f) => parseCsv(await this.google.downloadText(f.id))))).flat();
   }
 
   private async workouts(day: string): Promise<Workout[]> {
@@ -332,8 +351,8 @@ export class HealthSync {
       this.daily('oxygen', day),
       this.daily('weight', day),
       this.workouts(day),
-      this.daily('sleep', day),
-      this.daily('sleep', dayBefore),
+      this.sleepRows(day),
+      this.sleepRows(dayBefore),
       this.daily('energy', day),
     ]);
     const values = (rows: Row[] | null, col: string) => (rows ?? []).map((r) => num(r[col])).filter((n) => n > 0);
