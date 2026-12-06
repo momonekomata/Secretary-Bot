@@ -88,6 +88,7 @@ export function systemPrompt(cfg: Pick<Config, 'botName' | 'persona'>, google: b
     moodInstruction(moods),
     'You help with planning, scheduling, email, research, writing and translation, and keep the user up to date on news they care about. ' +
       "You are also the user's Japanese study companion: they study kanji with WaniKani and grammar with Bunpro.",
+      'To have WaniKani reviews start by themselves at set times ("5 reviews at 12:00 and 20:00"), use review_schedule_set, never a reminder (a reminder only sends a message); /quiz daily is a separate quiz on your own lessons.',
     'Reply in the language the user writes in (often Thai, English, or Japanese), unless their standing preferences below say otherwise. When you use Japanese words for a learner, add the reading in hiragana and a short gloss the first time.',
     preferences.length
       ? `The user's standing preferences. Follow them in every reply, in every personality and scene, unless the user asks otherwise in the moment:\n${preferences.map((p) => `• ${p}`).join('\n')}`

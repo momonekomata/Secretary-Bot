@@ -15,7 +15,7 @@ import { Line, verifyLineSignature } from './line';
 import { hasFfmpeg } from './audio';
 import { FileHost } from './files';
 import { JapaneseDaily } from './japanese';
-import { Reviews } from './review';
+import { Reviews, reviewScheduleText } from './review';
 import { Maps } from './maps';
 import { modelInfo } from './models';
 import { scanEmail, scanSummary } from './money';
@@ -184,6 +184,7 @@ async function status(): Promise<string> {
       `Kanji & word of the day ${sc.japanese || 'off'}, weather ${sc.weather || 'off'}, briefing ${sc.briefing || 'off'}, weekend planner ${sc.weekendDay} ${sc.weekend || 'off'}, cleanup ${sc.cleanup || 'off'} (${config.timezone})`,
       `คันจิและคำศัพท์ประจำวัน ${sc.japanese || off}, อากาศ ${sc.weather || off}, สรุปตอนเช้า ${sc.briefing || off}, วางแผนวันหยุด ${sc.weekendDay} ${sc.weekend || off}, เก็บกวาด ${sc.cleanup || off} (${config.timezone})`,
     ),
+    reviewScheduleText(store.settings()),
   );
   const b = agent.limits();
   const limits = (l: { warnUsd: number | null; capUsd: number | null }) =>
@@ -403,7 +404,7 @@ if (telegram) {
   }
 }
 
-const scheduler = new Scheduler(config, store, channels, briefings, console.log, japanese, agent.health);
+const scheduler = new Scheduler(config, store, channels, briefings, console.log, japanese, agent.health, reviews);
 scheduler.start();
 
 // Tell the owner a new version is running (e.g. after Watchtower updated the container).

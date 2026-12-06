@@ -1,7 +1,8 @@
 import type { Config } from './config';
-import { langFromPreferences } from './i18n';
+import { langFromPreferences, t as tr } from './i18n';
 import { isKana, katakanaToHiragana, readingCandidates } from './kana';
-import type { Store } from './store';
+import type { Settings, Store } from './store';
+import { parseHHMM } from './time';
 import { ApiError, dueAssignments, fetchSubjectsByIds, SRS_NAMES, submitReview, type WkSubject } from './wanikani';
 
 /** One WaniKani item being reviewed in chat. */
@@ -318,4 +319,37 @@ function shorten(m: string): string {
     out += (out ? ' ' : '') + p;
   }
   return out || m.slice(0, 220);
+}
+
+// --- Reviews that start by themselves at set times ---
+
+export const DEFAULT_REVIEW_COUNT = 5;
+export const MAX_REVIEW_TIMES = 4;
+
+/** "HH:MM" times, sorted and without repeats; null when one isn't a time, or there are none or too many. */
+export function cleanReviewTimes(list: unknown[]): string[] | null {
+  const out: string[] = [];
+  for (const x of list) {
+    const m = parseHHMM(String(x ?? ''));
+    if (m === null) return null;
+    const hhmm = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+    if (!out.includes(hhmm)) out.push(hhmm);
+  }
+  return out.length && out.length <= MAX_REVIEW_TIMES ? out.sort() : null;
+}
+
+/** How many items a scheduled review asks: 1 to 50. */
+export const cleanReviewCount = (n: unknown): number | null => (Number.isInteger(Number(n)) && Number(n) >= 1 && Number(n) <= 50 ? Number(n) : null);
+
+/** One line on the schedule, for /review daily and /status. */
+export function reviewScheduleText(s: Pick<Settings, 'reviewTimes' | 'reviewCount'>): string {
+  if (!s.reviewTimes?.length) return tr('WaniKani reviews: not scheduled', 'รีวิว WaniKani: ยังไม่ได้ตั้งเวลา');
+  const n = s.reviewCount ?? DEFAULT_REVIEW_COUNT;
+  return tr(`WaniKani reviews: ${s.reviewTimes.join(', ')}, ${n} each`, `รีวิว WaniKani: ${s.reviewTimes.join(', ')} ครั้งละ ${n} ข้อ`);
+}
+
+/** The message that opens a scheduled review: the first question, or that nothing is due. */
+export async function scheduledReview(reviews: Reviews, chatKey: string, count: number): Promise<string | null> {
+  if (!reviews.enabled) return null;
+  return `${tr('⏰ WaniKani review time!', '⏰ ได้เวลารีวิว WaniKani แล้ว!')}\n\n${await reviews.start(chatKey, count)}`;
 }

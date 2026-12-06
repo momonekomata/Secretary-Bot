@@ -219,6 +219,9 @@ export interface Settings {
   waterPresets?: WaterPreset[];
   /** Daily quiz time on lessons due ("HH:MM"), set with /quiz daily; unset = no daily quiz. */
   quizTime?: string;
+  /** Times ("HH:MM", up to 4) a WaniKani review starts in chat by itself, and how many items each; unset = none. */
+  reviewTimes?: string[];
+  reviewCount?: number;
   /** Gemini prebuilt voice for spoken replies, and how to speak. */
   ttsVoice?: string;
   /** A different voice per language (overrides ttsVoice for that language), e.g. { th: 'Leda', ja: 'Autonoe' }. */

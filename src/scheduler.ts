@@ -14,6 +14,7 @@ import { localClock, parseHHMM } from './time';
 import { resolveCity } from './tools';
 import { airQuality, aqiCategory } from './weather';
 import { fetchWaniKani } from './wanikani';
+import { DEFAULT_REVIEW_COUNT, MAX_REVIEW_TIMES, scheduledReview, type Reviews } from './review';
 
 export function nudgeText(lessons: number, reviews: number, level: number): string | null {
   if (!lessons && !reviews) return null;
@@ -74,6 +75,7 @@ export class Scheduler {
     private readonly log: (...a: unknown[]) => void = console.log,
     private readonly japanese: JapaneseDaily | null = null,
     private readonly health: HealthData | null = null,
+    private readonly reviews: Reviews | null = null,
   ) {
     this.jobs = this.buildJobs();
   }
@@ -138,6 +140,19 @@ export class Scheduler {
           },
         },
       );
+    }
+    // WaniKani reviews that start by themselves (/review daily 12:00 20:00 5): one job per saved time, read each tick.
+    const reviews = this.reviews;
+    if (reviews) {
+      for (let i = 0; i < MAX_REVIEW_TIMES; i++) {
+        jobs.push({
+          key: `review-${i}`,
+          get at() {
+            return store.settings().reviewTimes?.[i] ?? '';
+          },
+          run: () => this.broadcast((chat) => scheduledReview(reviews, chat, store.settings().reviewCount ?? DEFAULT_REVIEW_COUNT)),
+        });
+      }
     }
     // Intermittent fasting: when the eating window opens and 30 minutes before it closes (read each tick, like the
     // quiz, so a new plan applies at once; the time comes from the first chat with a plan).

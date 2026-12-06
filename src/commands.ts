@@ -11,7 +11,7 @@ import { MODELS, modelInfo } from './models';
 import { findPersona, PERSONAS } from './personas';
 import { bodyNumbers, formatBody, formatFoodDay } from './health';
 import { JLPT_LEVELS, type JapaneseDaily } from './japanese';
-import type { Reviews } from './review';
+import { cleanReviewCount, cleanReviewTimes, DEFAULT_REVIEW_COUNT, reviewScheduleText, type Reviews } from './review';
 import { formatTime, localDay, parseHHMM } from './time';
 import { weatherText } from './tools';
 import { formatDay as formatWatchDay } from './healthsync';
@@ -126,6 +126,27 @@ export interface CommandContext {
 }
 
 /** Commands that call an AI or an outside API: channels show "typing…" while they run. */
+/** /review daily [times…] [count] | off: saves when reviews start by themselves, and says what's set. */
+function setReviewSchedule(store: Store, raw: string): string {
+  const words = raw.trim().split(/\s+/).filter(Boolean);
+  const usage = t(
+    'Usage: /review daily 12:00 20:00 5 (up to 4 times, 1-50 items each) · /review daily off',
+    'วิธีใช้: /review daily 12:00 20:00 5 (ได้ถึง 4 เวลา ครั้งละ 1-50 ข้อ) · /review daily off',
+  );
+  if (!words.length) return `${reviewScheduleText(store.settings())}\n${usage}`;
+  if (words.length === 1 && ['off', 'stop', 'none', 'ปิด'].includes(words[0].toLowerCase())) {
+    store.updateSettings({ reviewTimes: undefined, reviewCount: undefined });
+    return t('✅ WaniKani reviews no longer start by themselves.', '✅ ปิดการเริ่มรีวิว WaniKani อัตโนมัติแล้ว');
+  }
+  const times = words.filter((w) => w.includes(':'));
+  const rest = words.filter((w) => !w.includes(':'));
+  const clean = times.length ? cleanReviewTimes(times) : null;
+  const count = rest.length ? cleanReviewCount(rest[0]) : (store.settings().reviewCount ?? DEFAULT_REVIEW_COUNT);
+  if (!clean || count === null || rest.length > 1) return usage;
+  store.updateSettings({ reviewTimes: clean, reviewCount: count });
+  return `✅ ${reviewScheduleText(store.settings())}`;
+}
+
 export const SLOW_COMMANDS = new Set(['/review', '/health', '/healthimport', '/kanji', '/word', '/forecast', '/roleplay', '/news', '/brief', '/weather', '/weekend', '/status', '/calendar', '/inbox', '/mail', '/drive', '/gtask', '/gdone', '/setcity', '/places', '/say', '/budget', '/money', '/voices', '/voicestyle', '/style', '/healthconnect', '/draw', '/picture', '/quiz', '/hermes', '/pdfpass', '/stats']);
 
 /** The /help text, in the current language. */
@@ -141,8 +162,8 @@ export function helpText(): string {
     t('📍 Places: share your location, /places <what>, /setcity <city>', '📍 สถานที่: แชร์ตำแหน่งของคุณ, /places <สิ่งที่หา>, /setcity <เมือง>'),
     t('🔊 Voice: send a voice note; /voice off|notes|always, /say <text>', '🔊 เสียง: ส่งข้อความเสียงมาได้เลย; /voice off|notes|always, /say <ข้อความ>'),
     t(
-      '🇯🇵 Japanese: /review (your WaniKani reviews, right here), /kanji, /word (of the day, daily at 12:00; they count as reviews when due), /jlpt N4, /lessons (what I taught you), /quiz (on past lessons; /quiz daily 20:00)',
-      '🇯🇵 ภาษาญี่ปุ่น: /review (ทำรีวิว WaniKani ที่นี่เลย), /kanji, /word (คันจิและคำศัพท์ประจำวัน ส่งทุกวันตอน 12:00 และนับเป็นรีวิวเมื่อถึงกำหนด), /jlpt N4, /lessons (บทเรียนที่ฉันสอน), /quiz (ทดสอบบทเรียนเก่า; /quiz daily 20:00)',
+      '🇯🇵 Japanese: /review (your WaniKani reviews, right here; /review daily 12:00 20:00 5 starts them by themselves), /kanji, /word (of the day, daily at 12:00; they count as reviews when due), /jlpt N4, /lessons (what I taught you), /quiz (on past lessons; /quiz daily 20:00)',
+      '🇯🇵 ภาษาญี่ปุ่น: /review (ทำรีวิว WaniKani ที่นี่เลย; /review daily 12:00 20:00 5 ให้เริ่มเองตามเวลา), /kanji, /word (คันจิและคำศัพท์ประจำวัน ส่งทุกวันตอน 12:00 และนับเป็นรีวิวเมื่อถึงกำหนด), /jlpt N4, /lessons (บทเรียนที่ฉันสอน), /quiz (ทดสอบบทเรียนเก่า; /quiz daily 20:00)',
     ),
     t(
       '🍽️ Health: tell me or send a photo of what you ate; /food, /water, /bmi, /profile, /weight 65.5, /health (watch data), /healthimport (Samsung Health export from Drive), /healthconnect (Health Connect export on the NAS), /fast (intermittent fasting: timer, plan, streak)',
@@ -1162,6 +1183,9 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
         const r = ctx.reviews;
         if (!r?.enabled) return { text: t('WaniKani is not connected. Add WANIKANI_TOKEN to the bot (see SETUP-GUIDE.md).', 'ยังไม่ได้เชื่อมต่อ WaniKani ต้องใส่ WANIKANI_TOKEN ให้บอทก่อน (ดู SETUP-GUIDE.md)') };
         if (['stop', 'pause', 'end', 'quit'].includes(arg.toLowerCase())) return { text: r.stop(chatKey) };
+        // /review daily 12:00 20:00 5: reviews that start by themselves at those times, 5 items each; /review daily off.
+        const daily = /^daily\b\s*(.*)$/i.exec(arg);
+        if (daily) return { text: setReviewSchedule(store, daily[1]) };
         return { text: await r.start(chatKey, Number(arg) || 10) };
       }
       case '/jlpt': {
@@ -1431,8 +1455,17 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
         return { text: await ctx.status() };
 
       // --- reminders ---
-      case '/reminders':
+      case '/reminders': {
+        // /reminders cancel 12: stops a reminder (its done record stays).
+        const cancel = /^(?:cancel|delete|remove|stop|ลบ|ยกเลิก)\s+#?(\d+)$/i.exec(arg.trim());
+        if (cancel)
+          return {
+            text: store.removeReminder(chatKey, Number(cancel[1]))
+              ? t(`✅ Reminder #${cancel[1]} cancelled.`, `✅ ยกเลิกการเตือน #${cancel[1]} แล้ว`)
+              : t(`No reminder #${cancel[1]}. /reminders lists them.`, `ไม่มีการเตือน #${cancel[1]} ดูรายการได้ที่ /reminders`),
+          };
         return formatReminders(store.reminders(chatKey), now, cfg.timezone, store.endedReminders(chatKey));
+      }
       case '/rdone': {
         const r = markDone(store, chatKey, Number(arg.replace('#', '')), now, cfg.timezone);
         if (!r) return { text: t(`No reminder #${arg}. See /reminders.`, `ไม่มีการแจ้งเตือน #${arg} ดูได้ที่ /reminders`) };
