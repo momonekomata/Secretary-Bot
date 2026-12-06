@@ -182,6 +182,7 @@ const STRINGS = {
   whichCard: ['Which card? (e.g. KTC x1234; leave empty if you don\'t mind)', 'บัตรใบไหน (เช่น KTC x1234 เว้นว่างได้)'],
   paysOff: ['pays off {c}', 'จ่ายบัตร {c}'],
   statementTo: ['Statement to {d} · {n} purchase(s)', 'รอบตัดถึง {d} · {n} รายการ'],
+  statementToStated: ["Statement to {d}: {n} on the bank's statement ({c} logged)", 'รอบตัดถึง {d}: ยอดตามใบแจ้งยอด {n} (บันทึกไว้ {c} รายการ)'],
   nextStatement: ['Next statement so far: {n} ({c})', 'รอบถัดไปตอนนี้: {n} ({c} รายการ)'],
   billPaid: ['Paid {n}', 'จ่ายแล้ว {n}'],
   billDue: ['Due {d}', 'ครบกำหนด {d}'],

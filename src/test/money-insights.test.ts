@@ -328,7 +328,10 @@ describe('the entries behind a card\'s totals (the app lists them under the card
 describe('card_bill_set: a bill saved from its total alone', () => {
   it('puts a new card on the list with its bill and dates, and uses a known card\'s statement day', async () => {
     const { store, tool } = setup();
-    expect((await tool('card_bill_set', { card: 'PayLater x5555', total: 2450.5, due_date: '2026-11-25', statement_date: '', minimum: 0 })).content).toContain('no statement day saved');
+    // A bill without its statement date still saves, with today as the statement date, and says so.
+    const noDate = (await tool('card_bill_set', { card: 'Wallet Later x6666', total: 800, due_date: '2026-11-25', statement_date: '', minimum: 0 })).content;
+    expect(noDate).toContain("didn't show its statement (cut-off) date, so 2026-11-06 was used");
+    expect(noDate).toContain("the bank's statement says ฿800");
     const res = (await tool('card_bill_set', { card: 'PayLater x5555', total: 2450.5, due_date: '2026-11-25', statement_date: '2026-11-01', minimum: 245 })).content;
     expect(res).toContain('Its statement day (1) and due day (25) are set from it');
     expect(res).toContain("the bank's statement says ฿2,450.50 (minimum ฿245)");
