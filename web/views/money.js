@@ -36,7 +36,8 @@ function billStatus(c, today) {
   const b = c.bill;
   const left = daysUntil(today, b.due);
   if (b.paid > 0) return `<span class="status" style="color:var(--good-text)">✓ ${esc(T('billPaid', { n: baht(b.paid) }))}</span>`;
-  if (b.amount <= 0) return `<span class="muted small">${esc(T('billDue', { d: short(b.due) }))}</span>`;
+  // What the bank asks for when its statement or bill was read; otherwise what's logged on the card.
+  if ((b.stated ? b.stated.total : b.amount) <= 0) return `<span class="muted small">${esc(T('billDue', { d: short(b.due) }))}</span>`;
   if (left < 0) return `<span class="status" style="color:var(--critical)">▲ ${esc(T('billOverdue', { d: short(b.due) }))}</span>`;
   if (left <= (c.info.remindDays ?? 3)) return `<span class="status" style="color:var(--serious)">! ${esc(left === 0 ? T('billToday') : T('billSoon', { n: left, d: short(b.due) }))}</span>`;
   return `<span class="muted small">${esc(T('billDue', { d: short(b.due) }))}</span>`;
@@ -81,9 +82,9 @@ function cardsCard(d, today) {
     if (c.bill) {
       const b = c.bill;
       return `<li style="flex-wrap:wrap"><span class="grow">${cardName(c)}<br>
-        <span class="small">${esc(T('statementTo', { d: short(b.closed), n: b.count }))}</span> ${billStatus(c, today)}<br>
+        <span class="small">${esc(b.stated ? T('statementToStated', { d: short(b.closed), n: baht(b.stated.total), c: b.count }) : T('statementTo', { d: short(b.closed), n: b.count }))}</span> ${billStatus(c, today)}<br>
         <span class="muted small">${esc(T('nextStatement', { n: baht(b.next), c: b.nextCount }))}</span><br>${dates}</span>
-        <span class="time">${baht(b.amount)}</span>${cardEntriesList(c)}${cardForm(c)}</li>`;
+        <span class="time">${baht(b.stated ? b.stated.total : b.amount)}</span>${cardEntriesList(c)}${cardForm(c)}</li>`;
     }
     return `<li style="flex-wrap:wrap"><span class="grow">${cardName(c)}<br><span class="muted small">${esc(T('cardSince', { d: short(c.since), n: c.count }))} · ${esc(c.lastPayment ? T('cardLastPaid', { n: baht(c.lastPayment.amount), d: short(c.lastPayment.day) }) : T('cardNoPayment'))}</span><br>${dates}</span><span class="time">${baht(c.spent)}</span>${cardEntriesList(c)}${cardForm(c)}</li>`;
   });

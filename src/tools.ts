@@ -489,7 +489,7 @@ const MONEY: ToolSpec[] = [
       card: str('The card or account, with its last digits when shown, e.g. "KTC x1234".'),
       total: num('The amount to pay, in THB.'),
       due_date: str('The payment due date, YYYY-MM-DD.'),
-      statement_date: str('The statement (cut-off) date, YYYY-MM-DD, or "" if not shown (then the card\'s saved statement day is used).'),
+      statement_date: str('The statement (cut-off) date, YYYY-MM-DD, or "" if not shown (then the card\'s saved statement day is used, or for a new card today).'),
       minimum: num('The minimum payment, or 0.'),
     }),
   },
@@ -1439,13 +1439,18 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         if (!card || !(total >= 0) || !due) return fail('Give the card, the amount to pay and the due date (YYYY-MM-DD).');
         const old = cardInfoFor(ctx.store.budget(ctx.chatKey).cards, card);
         const today = localClock(now, tz).day;
-        // Without the statement date: the latest close by the card's saved statement day.
-        const closed = day(a.statement_date) || (old ? statementDates(old, today).closed : '');
-        if (!closed) return fail(`${card} has no statement day saved: give the statement (cut-off) date from the bill, or ask the user for it.`);
+        // Without the statement date: the latest close by the card's saved statement day; for a new card, yesterday (a
+        // statement closes at the end of its day, so it's the latest one today), or the day before the due date if that's
+        // earlier, so the bill is saved and reminded anyway.
+        const given = day(a.statement_date);
+        const prevDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 864e5).toISOString().slice(0, 10);
+        const closed = given || (old ? statementDates(old, today).closed : prevDay(today) < due ? prevDay(today) : prevDay(due));
+        const assumed = !given && !old;
         if (closed > due) return fail('The statement date must be before the due date.');
         const minimum = Number(a.minimum) > 0 ? Number(a.minimum) : undefined;
         const saved = saveCardStatement(ctx.store, ctx.chatKey, { kind: 'card', name: old?.name ?? card, from: closed, to: closed, items: [], total, due, minimum });
-        return ok(`${saved}\n\n${cardStatus(ctx.store, ctx.chatKey, today, old?.name ?? card)}`);
+        const note = assumed ? `\nThe bill didn't show its statement (cut-off) date, so ${closed} was used: tell the user, and if they know the card's real statement day, save it with card_dates_set.` : '';
+        return ok(`${saved}${note}\n\n${cardStatus(ctx.store, ctx.chatKey, today, old?.name ?? card)}`);
       }
       case 'card_status':
         return ok(cardStatus(ctx.store, ctx.chatKey, localClock(now, tz).day, s('card').slice(0, 60)));
