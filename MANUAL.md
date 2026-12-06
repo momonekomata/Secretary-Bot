@@ -74,7 +74,7 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 ### Secretary
 | Command | What it does |
 |---|---|
-| `/reminders` | Your reminders, with what you've marked done (✅ buttons to tick off today) |
+| `/reminders` | Your reminders, with what you've marked done (✅ buttons to tick off today); `/reminders cancel 12` cancels #12 |
 | `/todo` | Show your to-do list |
 | `/add <task>` | Add a to-do, e.g. `/add Call the dentist` |
 | `/done <id>` | Mark a to-do done, e.g. `/done 12` |
@@ -145,7 +145,7 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 ### Japanese
 | Command | What it does |
 |---|---|
-| `/review [count]` | Do your WaniKani reviews in the chat (default 10); `/review stop` ends |
+| `/review [count]` | Do your WaniKani reviews in the chat (default 10); `/review stop` ends; `/review daily 12:00 20:00 5` starts them by themselves |
 | `/kanji` | Kanji of the day |
 | `/word` | Japanese word of the day |
 | `/jlpt N4` | Level for kanji/word of the day when WaniKani isn't connected (N5–N1) |
@@ -607,6 +607,10 @@ the bot reads the newest export every night at the cleanup time (03:00) and fill
   - Type answers in kana or romaji (`taberu` works).
   - Small typos in meanings are accepted.
   - `/review 20` sets how many; `/review stop` ends.
+  - **At set times by themselves:** `/review daily 12:00 20:00 5` (or tell Runa "5 WaniKani reviews at noon and 8 pm") starts a
+    review in the chat at each time, up to 4 times a day, with the first question waiting; if none are due, she says so.
+    `/review daily` shows what's set, `/review daily off` stops them. This is separate from `/quiz daily`, the quiz on the
+    lessons Runa taught you.
 - **Kanji / word of the day** (daily at 12:00, or `/kanji` / `/word`): reading, meaning, example words or sentence, a memory trick and a mini quiz.
   - With WaniKani, the items come from your current level, and ones that are due count as reviews.
   - Without WaniKani, they follow your `/jlpt` level and never repeat recent ones.

@@ -19,6 +19,7 @@ import { budgetAlerts, cardInfoFor, cardPaymentCheck, cardStatus, statementDates
 import { fetchNews, formatNews } from './news';
 import type { City, Store, Txn } from './store';
 import { fx as defaultFx, type Fx } from './fx';
+import { cleanReviewCount, cleanReviewTimes, DEFAULT_REVIEW_COUNT, MAX_REVIEW_TIMES, reviewScheduleText } from './review';
 import { formatTime, localClock, localDay, parseHHMM, REPEATS, type Repeat } from './time';
 import { findLessons, lessonDetail, recordQuiz, saveLesson, today as lessonDay } from './lessons';
 import { cleanMood } from './moods';
@@ -675,6 +676,19 @@ const WANIKANI: ToolSpec = {
   parameters: obj({}),
 };
 
+const REVIEW_SCHEDULE: ToolSpec = {
+  name: 'review_schedule_set',
+  description:
+    'Make WaniKani reviews start by themselves in the chat every day at set times, with a set number of items each (e.g. "5 reviews at 12:00 and 20:00"): ' +
+    'at each time the first question is sent and the user answers in the chat. Use this, not a reminder, for scheduled reviews; ' +
+    '/quiz daily is a different thing (a quiz on the lessons you taught). off: true stops them. Times [] and count 0 keep what is set.',
+  parameters: obj({
+    times: { type: 'array', items: { type: 'string' }, description: 'Local times "HH:MM", up to 4; [] to keep.' },
+    count: int('Items per review (1-50); 0 to keep (default 5).'),
+    off: { type: 'boolean', description: 'Stop the scheduled reviews instead.' },
+  }),
+};
+
 const GOOGLE: [GoogleFeature, ToolSpec][] = [
   ['calendarList', { name: 'calendar_list_calendars', description: "List the user's Google calendars (own, shared, family).", parameters: obj({}) }],
   [
@@ -836,7 +850,7 @@ const HERMES: ToolSpec = {
 
 export function toolSpecs(opts: { wanikani: boolean; google: Google | null; maps: boolean; pictures?: boolean; hermes?: boolean }): ToolSpec[] {
   const g = opts.google;
-  return [...CORE, ...PREFERENCES, CHARACTER, VOICE_STYLE, ...MONEY, ...(g?.has('gmail') ? [MONEY_EMAIL] : []), ...HEALTH, ...LESSONS, ...ROLEPLAY, ...(opts.wanikani ? [WANIKANI] : []), ...(g ? GOOGLE.filter(([f]) => g.has(f)).map(([, t]) => t) : []), ...(g?.has('drive') ? WATCH : []), ...(opts.maps ? MAPS : []), ...(opts.pictures ? PICTURES : []), ...(opts.hermes ? [HERMES] : [])];
+  return [...CORE, ...PREFERENCES, CHARACTER, VOICE_STYLE, ...MONEY, ...(g?.has('gmail') ? [MONEY_EMAIL] : []), ...HEALTH, ...LESSONS, ...ROLEPLAY, ...(opts.wanikani ? [WANIKANI, REVIEW_SCHEDULE] : []), ...(g ? GOOGLE.filter(([f]) => g.has(f)).map(([, t]) => t) : []), ...(g?.has('drive') ? WATCH : []), ...(opts.maps ? MAPS : []), ...(opts.pictures ? PICTURES : []), ...(opts.hermes ? [HERMES] : [])];
 }
 
 const STAGES = ['Lesson', 'Apprentice 1', 'Apprentice 2', 'Apprentice 3', 'Apprentice 4', 'Guru 1', 'Guru 2', 'Master', 'Enlightened', 'Burned'];
@@ -1606,6 +1620,19 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
       case 'japanese_history': {
         const h = ctx.store.japaneseHistory();
         return ok(`Kanji of the day (oldest first): ${h.kanji.slice(-30).join(' ') || 'none yet'}\nWords of the day: ${h.words.slice(-30).join('、') || 'none yet'}`);
+      }
+      case 'review_schedule_set': {
+        if (a.off === true) {
+          ctx.store.updateSettings({ reviewTimes: undefined, reviewCount: undefined });
+          return ok('Scheduled WaniKani reviews are off.');
+        }
+        const list = Array.isArray(a.times) ? a.times : [];
+        const times = list.length ? cleanReviewTimes(list) : (ctx.store.settings().reviewTimes ?? null);
+        const count = Number(a.count) > 0 ? cleanReviewCount(a.count) : (ctx.store.settings().reviewCount ?? DEFAULT_REVIEW_COUNT);
+        if (!times) return fail(`Give 1 to ${MAX_REVIEW_TIMES} times as "HH:MM".`);
+        if (count === null) return fail('Give the number of items as 1 to 50.');
+        ctx.store.updateSettings({ reviewTimes: times, reviewCount: count });
+        return ok(`Saved. ${reviewScheduleText(ctx.store.settings())}: at each time the first question is sent in the chat (or a note that none are due).`);
       }
       case 'get_wanikani_status':
         if (!ctx.cfg.wanikaniToken) return fail('WaniKani is not connected (WANIKANI_TOKEN is not set).');
