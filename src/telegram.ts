@@ -70,6 +70,15 @@ export function sayQuoted(msg: TgMessage): string {
   return quoted && /^(\/say(@\w+)?|🔊)$/i.test(text) ? `/say ${quoted}` : text;
 }
 
+/**
+ * Who wrote an error page, from its signature ("<center>nginx/1.31.10</center>"), so the log tells a relay's own 502
+ * (it couldn't reach Telegram) from Telegram's 502 passed through: " (page from nginx/1.31.10)", or "".
+ */
+export function pageSource(html: string): string {
+  const m = /<center>\s*([^<]{1,40}?)\s*<\/center>\s*(?:<\/body>|$)/i.exec(html) ?? /<center>\s*(nginx[^<]{0,30}|cloudflare[^<]{0,30})<\/center>/i.exec(html);
+  return m ? ` (page from ${m[1].trim()})` : '';
+}
+
 export class Telegram implements Channel {
   readonly prefix = 'telegram';
   private readonly api: string;
@@ -125,7 +134,7 @@ export class Telegram implements Channel {
           // Not Telegram's answer (e.g. the relay's error page): described by its HTTP status below.
         }
         if (json?.ok) return json.result;
-        error = new Error(`Telegram ${method}: ${json ? (json.description ?? res.status) : `HTTP ${res.status} ${res.statusText}`.trim()}`);
+        error = new Error(`Telegram ${method}: ${json ? (json.description ?? res.status) : `HTTP ${res.status} ${res.statusText}`.trim() + pageSource(text)}`);
         retry = !json || res.status === 429 || res.status >= 500;
         if (json?.parameters?.retry_after) wait = Math.max(wait, json.parameters.retry_after * 1000);
       } catch (e) {
@@ -449,7 +458,7 @@ export class Telegram implements Channel {
       try {
         const res = await fetch(`${this.fileApi}/${file.file_path}`, { signal: AbortSignal.timeout(this.timeoutMs) });
         if (res.ok) return Buffer.from(await res.arrayBuffer());
-        error = new Error(`Telegram file download ${res.status}`);
+        error = new Error(`Telegram file download ${res.status}${res.status >= 500 ? pageSource(await res.text().catch(() => '')) : ''}`);
         retry = res.status === 429 || res.status >= 500;
       } catch (e) {
         error = e as Error; // network error or time-out
