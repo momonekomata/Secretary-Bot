@@ -377,8 +377,17 @@ export class Telegram implements Channel {
       if (this.secretary.isSlow(incoming) && this.cfg.allowedUsers.includes(incoming.userId)) typing = this.keepTyping(chatId);
       if (this.cfg.allowedUsers.includes(incoming.userId)) {
         if (msg.photo) {
-          const all = await Promise.all([msg.photo, ...morePhotos].slice(0, 10).map((p) => this.downloadPhoto(p)));
-          incoming.images = all.flat();
+          // An album: the photos that came through are answered; one that still won't download is named, not fatal.
+          const photos = [msg.photo, ...morePhotos].slice(0, 10);
+          const got = await Promise.allSettled(photos.map((p) => this.downloadPhoto(p)));
+          const failed = got.map((r, i) => (r.status === 'rejected' ? i + 1 : 0)).filter(Boolean);
+          incoming.images = got.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+          if (failed.length) {
+            const reason = (got.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason as Error;
+            this.log(`Telegram: ${failed.length} of ${photos.length} photo(s) couldn't be downloaded:`, reason?.message);
+            if (!incoming.images.length) throw reason;
+            incoming.text = `${incoming.text}\n[Photo(s) ${failed.join(', ')} of the ${photos.length} sent couldn't be downloaded from Telegram: tell the user which ones and ask them to send those again.]`.trim();
+          }
         }
         if (voice) incoming.audio = await this.downloadAudio(voice);
         if (msg.document) incoming.file = await this.downloadDocument(msg.document);
@@ -428,11 +437,28 @@ export class Telegram implements Channel {
     return setInterval(ping, 4500);
   }
 
+  /**
+   * Downloads a file. Like the Bot API calls, a relay error page (502, 504), a network error or Telegram's 429 or 5xx is
+   * retried a few times: one photo of an album failing once shouldn't lose the whole message.
+   */
   private async download(fileId: string): Promise<Buffer> {
     const file = await this.call<{ file_path: string }>('getFile', { file_id: fileId });
-    const res = await fetch(`${this.fileApi}/${file.file_path}`, { signal: AbortSignal.timeout(this.timeoutMs) });
-    if (!res.ok) throw new Error(`Telegram file download ${res.status}`);
-    return Buffer.from(await res.arrayBuffer());
+    for (let attempt = 0; ; attempt++) {
+      let error: Error;
+      let retry = true;
+      try {
+        const res = await fetch(`${this.fileApi}/${file.file_path}`, { signal: AbortSignal.timeout(this.timeoutMs) });
+        if (res.ok) return Buffer.from(await res.arrayBuffer());
+        error = new Error(`Telegram file download ${res.status}`);
+        retry = res.status === 429 || res.status >= 500;
+      } catch (e) {
+        error = e as Error; // network error or time-out
+      }
+      if (!retry) throw error;
+      if (attempt >= this.retryMs.length) throw error;
+      this.log(`Telegram file download failed (${error.message}), retrying in ${Math.round(this.retryMs[attempt] / 1000)} s`);
+      await new Promise((r) => setTimeout(r, this.retryMs[attempt]));
+    }
   }
 
   private async downloadPhoto(sizes: TgFile[]): Promise<IncomingImage[]> {
