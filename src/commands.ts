@@ -31,6 +31,7 @@ import { cleanLoan, findLoan, loanLine, loanStatus, setLoan } from './loans';
 import { NO_VERTEX, cleanTable } from './cloudbill';
 import { baht, billLine, budgetAlerts, cardBalances, cleanCardInfo, cleanPayeeLimit, payeeLines, payeeSpent, periodOf, setCardInfo, setPayeeLimit, CATEGORY_KEYS, findCategory, findMethod, report, scanEmail, scanSummary, txnLine } from './money';
 import { cleanSubscription, monthSummary, nextCharge, setSubscription, subscriptionsText } from './insights';
+import { allFindings, insightsText } from './patterns';
 import { formatReport, healthImport, importFromDrive } from './samsungexport';
 import type { LimitScope, Store } from './store';
 import { geocode } from './weather';
@@ -180,6 +181,7 @@ export function helpText(): string {
     t('📌 Preferences: /prefs (e.g. /prefs add Always reply in Thai), kept across personalities and updates', '📌 สิ่งที่ให้ทำเสมอ: /prefs (เช่น /prefs add Always reply in Thai) ยังอยู่แม้เปลี่ยนบุคลิกหรืออัปเดต'),
     t('🛠️ Server: /hermes <task> hands a job to Hermes, the agent on your server (commands, Docker, code); ask me and I prepare one for you to send', '🛠️ เซิร์ฟเวอร์: /hermes <งาน> ส่งงานให้ Hermes เอเจนต์บนเซิร์ฟเวอร์ของคุณ (คำสั่ง Docker โค้ด) หรือขอฉัน แล้วฉันจะเตรียมงานให้กดส่ง'),
     t('💾 Your data: /export (food, weight, health history, memories and settings as a .zip)', '💾 ข้อมูลของคุณ: /export (อาหาร น้ำหนัก ประวัติสุขภาพ ความจำ และการตั้งค่า เป็นไฟล์ .zip)'),
+    t('🔍 /insights: patterns across your sleep, steps, spending and food, and your routines (also a short note on Sunday evenings)', '🔍 /insights: รูปแบบที่เชื่อมโยงกันระหว่างการนอน ก้าวเดิน การใช้เงิน และอาหาร รวมถึงกิจวัตรของคุณ (และสรุปสั้นๆ ทุกเย็นวันอาทิตย์)'),
     t('☁️ /backup: an encrypted copy of everything to Google Drive now (also weekly by itself); /backup status', '☁️ /backup: สำรองทุกอย่างแบบเข้ารหัสไป Google Drive ตอนนี้ (และทุกสัปดาห์อัตโนมัติ) · /backup status'),
     t(
       '⚙️ Settings: /settings (AI model, thinking effort, voice translation), /limit (daily spending caps in USD), /stats (bill: the real Google Cloud bill), /status, /cleanup',
@@ -577,6 +579,8 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
         }
         return { text: exp.summary, file: { name: exp.name, data: exp.data } };
       }
+      case '/insights':
+        return { text: insightsText(allFindings(store, agent.health.db, chatKey, now, cfg.timezone)) };
       case '/subscriptions': {
         const [sub = '', ...rest] = arg.split(/\s+/).filter(Boolean);
         const word = sub.toLowerCase();

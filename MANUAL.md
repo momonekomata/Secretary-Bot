@@ -119,6 +119,7 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | `/budget loan Car loan 12500 due 15 owed 380000 until 2029-06` | Save a loan for instalment reminders (`owed`, `until` and `remind 5` are optional); `/budget loans` lists them, `/budget loan Car loan off` forgets one |
 | `/budget payee GameCo, GAMEPAY 3000` | A monthly limit at some shops (any of the names); `/budget payees` lists them, `/budget payee GameCo off` removes one |
 | `/budget month [2]` | How last month went (or the month before), against the month before it |
+| `/insights` | Patterns across your sleep, steps, spending and food, and your routines (section 9.5) |
 | `/subscriptions` | Your subscriptions and charges that repeat, with the next charge and the total per month; `/subscriptions add Netflix 419 5` saves one (reminded the evening before), `/subscriptions remove Netflix` forgets it |
 | `/budget account ttb x1234 52300` | Track what's in an account (bank, e-wallet or cash); `/budget accounts` lists them, `/budget account ttb x1234 off` stops tracking one |
 | `/budget card KTC x1234 statement 5 due 25` | A card's statement and due days, for bill reminders (`remind 5` to start 5 days before; `/budget card KTC off` forgets them) |
@@ -474,6 +475,22 @@ Tell Runa what's in an account and she keeps track of it: "my ttb account has 52
 - **Limits:** it reads only what's written in the email. Password-protected PDF statements can't be read, and some banks don't email every transfer, so slips remain the main source.
 
 ---
+
+### 9.5 Patterns and routines (/insights)
+
+Runa looks at the last 90 days of sleep, steps, everyday spending (food, shopping and fun) and food, and points out:
+
+- **Links**, for example "after nights under 6 hours you spend about ฿X a day, against ฿Y after 7 hours or more",
+  weekends against weekdays, a weekday you spend most on, or how much you sleep after active days. The bot works out
+  the numbers itself. A link is only mentioned when the difference is big (20% or more), clearly not chance, and
+  seen on at least 5 days on each side, so you may see nothing until there's enough data.
+- **Routines**: places you pay at often (how often, usually what time, what it costs a month), your usual sleep and
+  wake times on weeknights and at weekends, and eating late. Runa keeps these in mind in chat, for example to suggest
+  something or time a reminder, without reciting them.
+
+`/insights` shows everything, or ask "any patterns in my spending and sleep?". On **Sunday evenings at 19:00** you get
+up to 3 things not mentioned in the last 4 weeks (no message when there's nothing new). Change it with `INSIGHTS_TIME`
+and `INSIGHTS_DAY`; an empty `INSIGHTS_TIME` turns it off.
 
 ## 10. Food diary and body
 
@@ -840,6 +857,7 @@ Edit `data/.env` on the NAS, then restart the container. Only the first group is
 | `GEMINI_…` / `CLAUDE_…` / `DAILY_…` `_WARNING_LIMIT_USD` / `_HARD_LIMIT_USD` | off | Starting daily cost limits (change in chat with `/limit`) |
 | `LOG_RETENTION_DAYS` | `30` | Days of usage log kept before archiving |
 | `SHUTDOWN_WAIT_SECONDS` | `170` | On an update or restart, how long unfinished replies may take. Keep it under the container's stop timeout (`stop_grace_period: 3m` and `WATCHTOWER_TIMEOUT=180s` in docker-compose.yml) |
+| `INSIGHTS_TIME` / `INSIGHTS_DAY` | `19:00` / `sun` | Weekly note on patterns and routines (empty time = off) |
 | `BACKUP_PASSWORD` | off | Turns on encrypted backups to Google Drive (at least 10 characters; keep it safe, see section 16) |
 | `BACKUP_TIME` / `BACKUP_EVERY_DAYS` / `BACKUP_KEEP` | `04:00` / `7` / `8` | When the backup check runs, how often a backup is made, how many are kept |
 | `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `LINE_ALLOWED_USERS` | — | LINE (optional) |

@@ -29,6 +29,7 @@ export const MENU: [string, string, string][] = [
   ['drive', 'Search Google Drive', 'ค้นหาไฟล์ใน Google Drive'],
   ['places', 'Find places nearby', 'ค้นหาสถานที่ใกล้ๆ'],
   ['budget', 'Spending this month and budgets', 'รายจ่ายเดือนนี้และงบประมาณ'],
+  ['insights', 'Patterns in your sleep, steps, spending, food', 'รูปแบบการนอน ก้าวเดิน การใช้เงิน อาหาร'],
   ['subscriptions', 'Charges that repeat every month or year', 'รายการที่เรียกเก็บซ้ำทุกเดือนหรือทุกปี'],
   ['food', "Today's food and calories", 'อาหารและแคลอรี่วันนี้'],
   ['fooddb', 'Your food database (barcodes, labels)', 'ฐานข้อมูลอาหารของคุณ (บาร์โค้ด ฉลาก)'],

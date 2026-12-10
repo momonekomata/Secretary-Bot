@@ -14,6 +14,7 @@ import { fetchThaiFcd, saveThaiFcd, thaiFcdRef } from './thaifcd';
 import { cleanLoan, findLoan, loanLine, loanPaymentNote, loanPlanText, loanStatus, setLoan } from './loans';
 import { accountLine, accountsLine, accountStatuses, cleanAccountName, findAccount, sameAccount, setAccount, touchedAccounts } from './accounts';
 import { cleanSubscription, monthSummary, nextCharge, setSubscription, subscriptionsText } from './insights';
+import { allFindings, insightsText } from './patterns';
 import { anchorFromStatement, checkStatement, saveCardStatement, type StatementInput } from './statements';
 import { budgetAlerts, cardInfoFor, cardPaymentCheck, cardStatus, statementDates, cleanCardInfo, cleanPayeeLimit, payeeSpent, periodOf, setPayeeLimit, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, newBatch, sumNumbers, report, scanEmail, scanSummary, txnLine } from './money';
 import { fetchNews, formatNews } from './news';
@@ -432,9 +433,11 @@ const MONEY: ToolSpec[] = [
     name: 'money_insights',
     description:
       'subscriptions: charges that repeat every month or year (found from the log), with the next expected charge and the total per month. ' +
-      'month_summary: how a finished budget month went against the one before (totals, categories, biggest expenses, shop limits, accounts). Quote the figures as given.',
+      'month_summary: how a finished budget month went against the one before (totals, categories, biggest expenses, shop limits, accounts). ' +
+      'patterns: links between sleep, steps, everyday spending and food over the last 90 days (only clear ones), and the user\'s routines (places paid often, sleep times, late eating). ' +
+      'Quote the figures as given; they are computed, not estimated.',
     parameters: obj({
-      what: { type: 'string', enum: ['subscriptions', 'month_summary'], description: 'Which one.' },
+      what: { type: 'string', enum: ['subscriptions', 'month_summary', 'patterns'], description: 'Which one.' },
       months_back: int('month_summary: 1 = last month, 2 = the month before. Ignored for subscriptions.'),
     }),
   },
@@ -1350,6 +1353,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         return ok(`${old ? 'Updated' : 'Saved'}: ${sub.name} ${sub.amount} THB ${sub.cadence}, next charge ${nextCharge(sub, today)}. The user is reminded the evening before each charge.`);
       }
       case 'money_insights':
+        if (a.what === 'patterns') return ok(insightsText(allFindings(ctx.store, ctx.health?.db ?? null, ctx.chatKey, now, tz)));
         if (a.what === 'month_summary') return ok(monthSummary(ctx.store, ctx.chatKey, now, tz, Math.max(1, Math.min(24, Number(a.months_back) || 1))) ?? 'Nothing was logged that month.');
         return ok(subscriptionsText(ctx.store, ctx.chatKey, now, tz));
       case 'statement_check': {

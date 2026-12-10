@@ -1,4 +1,5 @@
 import type { Config, Effort } from './config';
+import { dailyPoints, findHabits, routinesNote } from './patterns';
 import { FILE_ASK, type DocumentInput } from './documents';
 import type { KeptFile } from './receipts';
 import { correctTotalsWithAi } from './totals';
@@ -436,12 +437,30 @@ export class Agent {
         : '',
       this.foodNote(chatKey),
       this.waterNote(chatKey),
+      this.routines(chatKey),
       fastingNote(summarize(this.store.fasting(chatKey), this.store.food(chatKey), this.now(), this.cfg.timezone), this.now(), this.cfg.timezone),
       lessonsNote(this.store.lessons(chatKey), localDay(this.now(), this.cfg.timezone)),
       mems.length ? `What you remember about the user:\n${mems.map((m) => `#${m.id} ${m.text}`).join('\n')}` : 'You have no saved memories about this user yet.',
     ]
       .filter(Boolean)
       .join('\n');
+  }
+
+  /** The user's routines (patterns.ts), worked out once a day per chat. */
+  private routineCache = new Map<string, { day: string; note: string }>();
+  private routines(chatKey: string): string {
+    const day = localDay(this.now(), this.cfg.timezone);
+    const hit = this.routineCache.get(chatKey);
+    if (hit?.day === day) return hit.note;
+    let note = '';
+    try {
+      const points = dailyPoints(this.store, this.health.db, chatKey, this.now(), this.cfg.timezone);
+      note = routinesNote(findHabits(points, this.store.money(chatKey), this.store.food(chatKey), this.now(), this.cfg.timezone));
+    } catch {
+      // A routine summary is a nice-to-have; never let it break a reply.
+    }
+    this.routineCache.set(chatKey, { day, note });
+    return note;
   }
 
   private roleplayNote(): string {
