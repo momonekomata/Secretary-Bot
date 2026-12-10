@@ -296,6 +296,10 @@ Send `/brief` to get the morning briefing any time.
   - the account it came from
   - the reference number
 - **Duplicates are skipped:** a slip sent twice, or an email about a payment already logged, isn't counted again.
+  Thai bank slips carry a small QR code holding the bank and the transfer's own reference number. The bot reads it on
+  the NAS (no AI) and keeps it with the entry. A screenshot and the bank's saved image of the same transfer are
+  recognised as one, and Runa tells you which entry it already is. (The QR doesn't hold the amount: that still comes
+  from the slip itself.)
   Identical rows in one slip set or statement (say, five ฿3,000 top-ups on one day) are separate purchases and are all logged; sending the same statement again adds nothing new.
 - **Card statements** (a photo or a PDF): it logs every purchase on it, using each row's transaction date (not the posting date) and reading the year 69 as 2569 = 2026.
   Just send the file: a slip, receipt or statement sent on its own is logged (and a statement checked) straight away, without Runa asking first.

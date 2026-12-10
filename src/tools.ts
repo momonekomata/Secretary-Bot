@@ -7,7 +7,7 @@ import { formatPlaces, TRAVEL_MODES, type Maps, type TravelMode } from './maps';
 import { ACTIVITY, bodyNumbers, formatBody, formatFoodDay, MEALS } from './health';
 import { history, type HealthData } from './healthdb';
 import { formatDay as formatWatchDay } from './healthsync';
-import { barcodeDigits } from './barcode';
+import { barcodeDigits, findSlipQr } from './barcode';
 import { foodLine, lookupBarcode } from './fooddb';
 import { usdaLine, usdaSearch } from './nutrition';
 import { fetchThaiFcd, saveThaiFcd, thaiFcdRef } from './thaifcd';
@@ -344,7 +344,7 @@ const MONEY: ToolSpec[] = [
           card: str('The credit card: the one used for a purchase, or the one a card_payment paid off, e.g. "KTC x1234"; "" if none or unknown.'),
           loan: str('For a loan instalment (category "loan"): the saved loan it paid (see loan_set), e.g. "Car loan"; else "".'),
           interest: num('For a loan instalment: the interest part, when the slip or statement shows it; else 0.'),
-          ref: str('Reference / transaction number from the slip, or "".'),
+          ref: str('Reference / transaction number from the slip, or "". (A slip QR code\'s ref, when the message has one, is used instead.)'),
           note: str('A few words (what it was for), or "".'),
           discount: num('Part paid by a co-pay scheme or discount, e.g. the ไทยช่วยไทย 60/40 share; 0 if none.'),
           from_file: int('Which photo or PDF of this message it was read from (1 = the first; photos come before PDFs), so the file is kept with it; 0 if not read from one.'),
@@ -1198,6 +1198,16 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
           if (!kept.has(n)) kept.set(n, ctx.store.receipts.add(ctx.chatKey, f, now));
           return kept.get(n);
         };
+        // A slip photo's QR code gives its transaction ref (slipqr.ts): used as the entry's ref when one item comes from
+        // that photo, so the same slip sent again (another screenshot of it) is found as a copy.
+        const fileOf = (it: Record<string, unknown>) => Number(it.from_file) || (source === 'slip' && files.length === 1 ? 1 : 0);
+        const qrRefs = new Map<number, Promise<string>>();
+        const qrRef = (n: number) => {
+          const f = files[n - 1];
+          if (!f?.mediaType.startsWith('image/') || items.filter((x) => fileOf(x) === n).length !== 1) return Promise.resolve('');
+          if (!qrRefs.has(n)) qrRefs.set(n, findSlipQr(f.data).then((q) => q?.ref ?? ''));
+          return qrRefs.get(n)!;
+        };
         for (const it of items) {
           const amount = Number(it.amount);
           if (!(amount > 0)) {
@@ -1222,7 +1232,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
           const r = logTxn(
             ctx.store,
             ctx.chatKey,
-            { date: str('date'), time: str('time'), amount: thb, currency: cur, ...(orig ? { orig } : {}), category: str('category'), payee: str('payee'), account: str('account'), ref: str('ref'), note: str('note'), discount: Number(it.discount) || 0, source, paidWith: str('paid_with'), card: str('card'), loan: str('loan'), interest: Number(it.interest) || 0, toAccount: str('to_account'), balanceAfter: it.balance_after === undefined || it.balance_after === null || it.balance_after === '' ? -1 : Number(String(it.balance_after).replace(/,/g, '')), doc: keep(Number(it.from_file) || (source === 'slip' && files.length === 1 ? 1 : 0)) },
+            { date: str('date'), time: str('time'), amount: thb, currency: cur, ...(orig ? { orig } : {}), category: str('category'), payee: str('payee'), account: str('account'), ref: (await qrRef(fileOf(it))) || str('ref'), note: str('note'), discount: Number(it.discount) || 0, source, paidWith: str('paid_with'), card: str('card'), loan: str('loan'), interest: Number(it.interest) || 0, toAccount: str('to_account'), balanceAfter: it.balance_after === undefined || it.balance_after === null || it.balance_after === '' ? -1 : Number(String(it.balance_after).replace(/,/g, '')), doc: keep(Number(it.from_file) || (source === 'slip' && files.length === 1 ? 1 : 0)) },
             tz,
             now,
             batch,

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
+import { parseSlipQr, type SlipQr } from './slipqr';
 
 /**
  * Product barcodes (EAN-13, EAN-8, UPC-A, UPC-E) read from photos with ZXing (WebAssembly), on the NAS itself:
@@ -41,4 +42,24 @@ export async function findBarcodes(image: Buffer): Promise<string[]> {
   } catch {
     return [];
   }
+}
+
+/** Texts of the QR codes in an image (e.g. the slip-verification code on a bank slip). Never throws: none → []. */
+export async function findQrCodes(image: Buffer): Promise<string[]> {
+  try {
+    await prepare();
+    const results = await readBarcodes(new Uint8Array(image), { formats: ['QRCode'], tryHarder: true, maxNumberOfSymbols: 4 });
+    return [...new Set(results.filter((r) => r.isValid && r.text).map((r) => r.text))];
+  } catch {
+    return [];
+  }
+}
+
+/** The bank slip QR code in an image, if it has one. */
+export async function findSlipQr(image: Buffer): Promise<SlipQr | null> {
+  for (const text of await findQrCodes(image)) {
+    const qr = parseSlipQr(text);
+    if (qr) return qr;
+  }
+  return null;
 }
