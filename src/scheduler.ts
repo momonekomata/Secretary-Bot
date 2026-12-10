@@ -14,6 +14,8 @@ import { localClock, parseHHMM } from './time';
 import { resolveCity } from './tools';
 import { airQuality, aqiCategory } from './weather';
 import { fetchWaniKani } from './wanikani';
+import { backupDoneText, backupDue, backupProblem, runBackup } from './backup';
+import type { Google } from './google';
 import { DEFAULT_REVIEW_COUNT, MAX_REVIEW_TIMES, scheduledReview, type Reviews } from './review';
 
 export function nudgeText(lessons: number, reviews: number, level: number): string | null {
@@ -76,6 +78,7 @@ export class Scheduler {
     private readonly japanese: JapaneseDaily | null = null,
     private readonly health: HealthData | null = null,
     private readonly reviews: Reviews | null = null,
+    private readonly google: Google | null = null,
   ) {
     this.jobs = this.buildJobs();
   }
@@ -186,6 +189,26 @@ export class Scheduler {
         run: async () => {
           const r = importHealthConnect(this.cfg.healthConnectDir, health.db, this.cfg.timezone);
           this.log(`Health Connect: ${r.days} days read from ${r.file}`);
+        },
+      });
+    }
+    // Encrypted backup to Google Drive: checked daily, made when the last good one is old enough, so a NAS that
+    // was off on the day catches up the next morning. Failures go to the first chat.
+    const google = this.google;
+    if (google && this.cfg.backup.password) {
+      jobs.push({
+        key: 'backup',
+        at: this.cfg.backup.time,
+        run: async () => {
+          const problem = backupProblem(this.cfg.backup, google);
+          if (problem) return this.log(`Backup skipped: ${problem}`);
+          const previous = store.settings().backup;
+          if (!backupDue(previous, new Date(), this.cfg.backup.everyDays)) return;
+          const r = await runBackup({ google, dataDir: this.cfg.dataDir, cfg: this.cfg.backup, previous });
+          store.updateSettings({ backup: r });
+          this.log(r.ok ? `Backup: ${r.name}, ${r.files} files, ${r.bytes} bytes` : `Backup failed: ${r.error}`);
+          const first = this.cfg.notifyChats[0];
+          if (!r.ok && first) await this.channels.send(first, backupDoneText(r)).catch(() => undefined);
         },
       });
     }

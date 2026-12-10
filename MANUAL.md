@@ -185,6 +185,7 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | `/limit` | Daily spending limits in USD, with buttons; `/limit gemini 3`, `/limit claude warn 1`, `/limit all 5`, `/limit gemini off`, `/limit reset` |
 | `/cleanup` | Archive old usage logs now (also runs every night) |
 | `/export` | Download all your data as a .zip |
+| `/backup` | Encrypted backup of everything to Google Drive now (it also runs weekly by itself); `/backup status` shows the last one |
 
 ### Hermes (your server)
 | Command | What it does |
@@ -768,7 +769,28 @@ Everything is stored on **your NAS**, in the `data` folder next to `docker-compo
 | `backups/` | Archived usage logs and copies of your exports |
 
 - **Restarts, NAS reboots and automatic updates keep everything.** Only deleting the `data` folder loses it.
-- **Back up** `docker/secretary-bot/data` with Synology Hyper Backup (or snapshots).
+- **Back up** `docker/secretary-bot/data` with Synology Hyper Backup (or snapshots), and/or let the bot do it (next).
+
+### Encrypted backups to Google Drive
+
+Once a week the bot packs the `data` folder into one file, encrypts it with a password only you know, and uploads
+it to a folder called **Runa backups** in your Google Drive. The newest 8 are kept; older ones are deleted.
+
+- **Turn it on:** add `BACKUP_PASSWORD=<a long password>` (at least 10 characters) to the bot's settings on the NAS
+  (`data/.env`, or the `environment:` list in the Container Manager project), then run `npm run google-auth` once more
+  and allow everything: backups need one extra permission, which only covers files the bot creates itself (it can't
+  see or change anything else in your Drive through it). Restart the bot. `/status` shows "Drive backup: ✅".
+- **Keep the password somewhere safe outside the NAS** (a password manager). Without it a backup can't be opened, by
+  you or anyone else.
+- **What's in it:** `store.json`, `healthdb.json`, receipts and slips, pictures, and `backups/`.
+  **What's not:** your keys and sign-ins (`.env`, `credentials.json`, `token.json`, `vertex-key.json`) and the
+  saved PDF passwords from `/pdfpass`, which never leave the NAS.
+- `/backup` makes one right away; `/backup status` shows when the last one was. If a weekly backup fails, the bot tells
+  you; if the NAS was off on the day, it catches up the next morning.
+- **Restoring:** download the `.runabak` file from Drive, then on any computer with Node (or on the NAS):
+  `npm run restore-backup -- runa-backup-….runabak restored`. It asks for the password and writes the files into
+  `restored/`. Stop the bot, copy them into `data/` (keep your own `.env`, `credentials.json` and `token.json`), start it
+  again, and re-enter PDF passwords with `/pdfpass`.
 - **`/export`** sends a .zip you can open in Excel, Google Sheets or Numbers (Thai text displays correctly). It contains:
   - `food_diary.csv`, `weight.csv`, `health_daily.csv`, `workouts.csv`
   - `samsung_food_log.csv`, `money.csv`, `memories.csv`, `fasting.csv`, `ai_usage.csv`
@@ -810,6 +832,8 @@ Edit `data/.env` on the NAS, then restart the container. Only the first group is
 | `TTS_VOICE` | `Kore` | Speaking voice |
 | `GEMINI_…` / `CLAUDE_…` / `DAILY_…` `_WARNING_LIMIT_USD` / `_HARD_LIMIT_USD` | off | Starting daily cost limits (change in chat with `/limit`) |
 | `LOG_RETENTION_DAYS` | `30` | Days of usage log kept before archiving |
+| `BACKUP_PASSWORD` | off | Turns on encrypted backups to Google Drive (at least 10 characters; keep it safe, see section 16) |
+| `BACKUP_TIME` / `BACKUP_EVERY_DAYS` / `BACKUP_KEEP` | `04:00` / `7` / `8` | When the backup check runs, how often a backup is made, how many are kept |
 | `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `LINE_ALLOWED_USERS` | — | LINE (optional) |
 | `PUBLIC_URL` | — | Public address, needed for LINE and LINE file links |
 | `TELEGRAM_API_URL` | `https://api.telegram.org` | A relay to Telegram, for when your internet connection to it is unreliable |

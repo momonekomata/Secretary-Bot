@@ -65,6 +65,7 @@ export const MENU: [string, string, string][] = [
   ['stats', 'AI usage and cost', 'การใช้งานและค่าใช้จ่าย AI'],
   ['hermes', 'Hand a task to Hermes on your server', 'ส่งงานให้ Hermes บนเซิร์ฟเวอร์ของคุณ'],
   ['export', 'Download your data', 'ดาวน์โหลดข้อมูลของคุณ'],
+  ['backup', 'Encrypted backup to Google Drive now', 'สำรองข้อมูลแบบเข้ารหัสไป Google Drive ตอนนี้'],
   ['pdfpass', 'Passwords for locked bank statements', 'รหัสผ่านใบแจ้งยอดธนาคารที่ล็อกไว้'],
   ['cleanup', 'Archive old usage logs now', 'เก็บบันทึกการใช้งานเก่าตอนนี้'],
   ['status', 'Check connections', 'ตรวจสอบการเชื่อมต่อ'],

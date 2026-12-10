@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { Receipts } from './receipts';
 import type { CloudBillSettings } from './cloudbill';
 import type { PdfSecrets } from './pdfunlock';
+import type { BackupStatus } from './backup';
 import { join } from 'node:path';
 import type { Effort } from './config';
 import type { ReviewSession } from './review';
@@ -189,6 +190,8 @@ export interface City {
 export interface Settings {
   /** Birth date and passwords for locked PDFs (bank statements), and which way opened each bank's files. Never exported. */
   pdfSecrets?: PdfSecrets;
+  /** The last encrypted backup to Google Drive (backup.ts). */
+  backup?: BackupStatus;
   /** Reading the Google Cloud bill from its BigQuery export (cloudbill.ts). */
   cloudBill?: CloudBillSettings;
   model?: string;
