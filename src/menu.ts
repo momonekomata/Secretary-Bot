@@ -28,6 +28,7 @@ export const MENU: [string, string, string][] = [
   ['gdone', 'Tick off a Google Task', 'ทำเครื่องหมาย Google Task ว่าเสร็จ'],
   ['drive', 'Search Google Drive', 'ค้นหาไฟล์ใน Google Drive'],
   ['places', 'Find places nearby', 'ค้นหาสถานที่ใกล้ๆ'],
+  ['commute', 'Time-to-leave alerts for appointments', 'แจ้งเตือนเวลาออกเดินทางไปนัด'],
   ['budget', 'Spending this month and budgets', 'รายจ่ายเดือนนี้และงบประมาณ'],
   ['insights', 'Patterns in your sleep, steps, spending, food', 'รูปแบบการนอน ก้าวเดิน การใช้เงิน อาหาร'],
   ['subscriptions', 'Charges that repeat every month or year', 'รายการที่เรียกเก็บซ้ำทุกเดือนหรือทุกปี'],

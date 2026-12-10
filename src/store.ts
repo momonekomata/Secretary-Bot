@@ -3,6 +3,7 @@ import { Receipts } from './receipts';
 import type { CloudBillSettings } from './cloudbill';
 import type { PdfSecrets } from './pdfunlock';
 import type { BackupStatus } from './backup';
+import type { CommuteSettings } from './commute';
 import { join } from 'node:path';
 import type { Effort } from './config';
 import type { ReviewSession } from './review';
@@ -190,6 +191,10 @@ export interface City {
 export interface Settings {
   /** Birth date and passwords for locked PDFs (bank statements), and which way opened each bank's files. Never exported. */
   pdfSecrets?: PdfSecrets;
+  /** Time-to-leave alerts for calendar events with a place (commute.ts). */
+  commute?: CommuteSettings;
+  /** The last location shared in chat, and when: a starting point for travel times for a few hours. */
+  lastLocation?: { lat: number; lon: number; at: string };
   /** The last encrypted backup to Google Drive (backup.ts). */
   backup?: BackupStatus;
   /** Reading the Google Cloud bill from its BigQuery export (cloudbill.ts). */

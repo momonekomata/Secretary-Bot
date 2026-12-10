@@ -59,12 +59,12 @@ export class Maps {
   }
 
   /** Travel time between two addresses or place names, with live traffic when driving. */
-  async route(origin: string, destination: string, mode: TravelMode = 'DRIVE'): Promise<Route | null> {
+  async route(origin: string | { lat: number; lon: number }, destination: string, mode: TravelMode = 'DRIVE'): Promise<Route | null> {
     const r = await this.post<{ routes?: { duration?: string; distanceMeters?: number }[] }>(
       'https://routes.googleapis.com/directions/v2:computeRoutes',
       'routes.duration,routes.distanceMeters',
       {
-        origin: { address: origin },
+        origin: typeof origin === 'string' ? { address: origin } : { location: { latLng: { latitude: origin.lat, longitude: origin.lon } } },
         destination: { address: destination },
         travelMode: mode,
         ...(mode === 'DRIVE' || mode === 'TWO_WHEELER' ? { routingPreference: 'TRAFFIC_AWARE' } : {}),
