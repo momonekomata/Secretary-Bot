@@ -769,6 +769,9 @@ Everything is stored on **your NAS**, in the `data` folder next to `docker-compo
 | `backups/` | Archived usage logs and copies of your exports |
 
 - **Restarts, NAS reboots and automatic updates keep everything.** Only deleting the `data` folder loses it.
+- **Updates don't cut replies off.** When Watchtower updates the bot (or the NAS restarts), it stops taking new
+  messages, finishes the replies it's writing (up to about 3 minutes), then restarts. Messages sent meanwhile are
+  answered after the restart. If a reply can't finish in time, the bot says so and asks you to send it again.
 - **Back up** `docker/secretary-bot/data` with Synology Hyper Backup (or snapshots), and/or let the bot do it (next).
 
 ### Encrypted backups to Google Drive
@@ -832,6 +835,7 @@ Edit `data/.env` on the NAS, then restart the container. Only the first group is
 | `TTS_VOICE` | `Kore` | Speaking voice |
 | `GEMINI_…` / `CLAUDE_…` / `DAILY_…` `_WARNING_LIMIT_USD` / `_HARD_LIMIT_USD` | off | Starting daily cost limits (change in chat with `/limit`) |
 | `LOG_RETENTION_DAYS` | `30` | Days of usage log kept before archiving |
+| `SHUTDOWN_WAIT_SECONDS` | `170` | On an update or restart, how long unfinished replies may take. Keep it under the container's stop timeout (`stop_grace_period: 3m` and `WATCHTOWER_TIMEOUT=180s` in docker-compose.yml) |
 | `BACKUP_PASSWORD` | off | Turns on encrypted backups to Google Drive (at least 10 characters; keep it safe, see section 16) |
 | `BACKUP_TIME` / `BACKUP_EVERY_DAYS` / `BACKUP_KEEP` | `04:00` / `7` / `8` | When the backup check runs, how often a backup is made, how many are kept |
 | `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `LINE_ALLOWED_USERS` | — | LINE (optional) |

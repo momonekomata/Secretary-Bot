@@ -8,6 +8,7 @@ import { Channels, friendlyError, Secretary } from './channel';
 import { config } from './config';
 import { Google } from './google';
 import { backupProblem } from './backup';
+import { inflight } from './inflight';
 import { anthropicCreate, ClaudeProvider } from './llm/claude';
 import { GEMINI_TIMEOUT_MS, GEMINI_VOICE_TIMEOUT_MS, GeminiProvider, type GenerateContent, geminiVoiceGenerate, withTimeout } from './llm/gemini';
 import { VertexGemini, vertexSetup } from './llm/vertex';
@@ -355,6 +356,8 @@ function readBody(req: IncomingMessage, limit = 1_000_000): Promise<string> {
 
 const server = createServer(async (req, res) => {
   const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+  // Web app and API requests (a chat reply can take a minute) finish before a stop.
+  if (path !== '/health') void inflight.track(`http ${path}`, new Promise((r) => res.once('close', r)));
   try {
     if (req.method === 'GET' && (path === '/' || path === '/health')) {
       res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
@@ -376,7 +379,7 @@ const server = createServer(async (req, res) => {
       }
       const update = JSON.parse(await readBody(req));
       res.writeHead(200).end(); // answer now; the agent may take a while
-      void telegram.handleUpdate(update);
+      void telegram.track(update);
       return;
     }
     if (req.method === 'POST' && path === '/line' && line) {
@@ -386,7 +389,7 @@ const server = createServer(async (req, res) => {
         return;
       }
       res.writeHead(200).end();
-      void line.handleWebhook(JSON.parse(raw));
+      void inflight.track('line', line.handleWebhook(JSON.parse(raw)));
       return;
     }
     if (await webapp.handle(req, res)) return;
@@ -434,11 +437,24 @@ if (config.announceStartup && config.version !== 'dev') {
   }
 }
 
+// On a stop (Watchtower update, NAS restart): take no new work, let replies being written finish (up to
+// SHUTDOWN_WAIT_SECONDS), tell the chat about any that couldn't, then exit. A second signal exits at once.
+let stopping = false;
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => {
+    if (stopping) process.exit(0);
+    stopping = true;
     telegram?.stop();
     scheduler.stop();
     server.close();
-    process.exit(0);
+    server.closeIdleConnections();
+    if (inflight.size) console.log(`${sig}: finishing ${inflight.size} unfinished (${inflight.labels().join(', ')}) before stopping`);
+    void (async () => {
+      if (!(await inflight.drain(config.shutdownWaitMs))) {
+        console.log(`Stopping with ${inflight.size} unfinished: ${inflight.labels().join(', ')}`);
+        await inflight.abandonAll(5000);
+      }
+      process.exit(0);
+    })();
   });
 }

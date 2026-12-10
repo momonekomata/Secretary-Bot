@@ -11,6 +11,8 @@ services:
     # build: .
     container_name: secretary-bot
     restart: always
+    # On an update or restart, replies still being written get up to 3 minutes to finish (SHUTDOWN_WAIT_SECONDS, 170).
+    stop_grace_period: 3m
     volumes:
       - ./data:/data
       # Optional: the NAS folder where Android saves its daily Health Connect export (read-only), for /healthconnect.
@@ -39,6 +41,8 @@ services:
       - WATCHTOWER_LABEL_ENABLE=true
       - WATCHTOWER_POLL_INTERVAL=300
       - WATCHTOWER_CLEANUP=true
+      # How long Watchtower lets the bot finish its replies before stopping it (its default is 10 s).
+      - WATCHTOWER_TIMEOUT=180s
       - TZ=Asia/Bangkok
 
   # Optional permanent public address for LINE with your own domain on Cloudflare: create a tunnel in the

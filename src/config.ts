@@ -93,6 +93,9 @@ export const config = {
     nudgeHour: process.env.BOT_DAILY_NUDGE_HOUR ?? '',
   },
 
+  /** On a stop (update, restart), how long replies still being written may take to finish. Keep it under Docker's stop timeout. */
+  shutdownWaitMs: (num('SHUTDOWN_WAIT_SECONDS') ?? 170) * 1000,
+
   /** Encrypted backups of the data folder to Google Drive (backup.ts). */
   backup: {
     password: process.env.BACKUP_PASSWORD ?? '',

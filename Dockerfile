@@ -20,4 +20,6 @@ ENV BOT_DATA_DIR=/data NODE_ENV=production BOT_VERSION=$BOT_VERSION
 VOLUME /data
 EXPOSE 8787
 HEALTHCHECK --interval=60s --timeout=5s --start-period=20s CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-CMD ["npx", "tsx", "src/main.ts"]
+# Node itself is the main process (not npx), so Docker's stop signal reaches the bot and it can finish
+# replies before exiting; docker-compose.yml gives it up to 3 minutes.
+CMD ["node", "--import", "tsx", "src/main.ts"]
