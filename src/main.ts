@@ -19,6 +19,7 @@ import { FileHost } from './files';
 import { JapaneseDaily } from './japanese';
 import { Reviews, reviewScheduleText } from './review';
 import { Maps } from './maps';
+import { Commute } from './commute';
 import { modelInfo } from './models';
 import { scanEmail, scanSummary } from './money';
 import { Pictures } from './pictures';
@@ -421,7 +422,7 @@ if (telegram) {
   }
 }
 
-const scheduler = new Scheduler(config, store, channels, briefings, console.log, japanese, agent.health, reviews, google);
+const scheduler = new Scheduler(config, store, channels, briefings, console.log, japanese, agent.health, reviews, google, new Commute(store, google, maps, config.timezone));
 scheduler.start();
 
 // Tell the owner a new version is running (e.g. after Watchtower updated the container).

@@ -4,6 +4,7 @@ import type { ImageInput, ToolResult, ToolSpec } from './llm/types';
 import type { DocumentInput } from './documents';
 import type { KeptFile } from './receipts';
 import { formatPlaces, TRAVEL_MODES, type Maps, type TravelMode } from './maps';
+import { Commute, updateCommute } from './commute';
 import { ACTIVITY, bodyNumbers, formatBody, formatFoodDay, MEALS } from './health';
 import { history, type HealthData } from './healthdb';
 import { formatDay as formatWatchDay } from './healthsync';
@@ -834,6 +835,18 @@ const MAPS: ToolSpec[] = [
   },
 ];
 
+const COMMUTE: ToolSpec = {
+  name: 'commute_set',
+  description:
+    'Time-to-leave alerts: before calendar events with a place, the bot sends "leave by HH:MM" using live travel times from the location the user shared in the last 3 hours, else from the saved starting address. Change where they usually start from, how they travel, minutes to spare, or turn it on/off. Leave a field empty to keep it. Returns the current settings.',
+  parameters: obj({
+    from: str('Usual starting address or place name (e.g. home), or "" to keep it.'),
+    mode: { type: 'string', enum: ['', 'drive', 'transit', 'walk', 'bicycle', 'motorbike'], description: 'How they travel, or "" to keep it.' },
+    buffer_minutes: int('Minutes to spare on top of the travel time (0-120), or -1 to keep it.'),
+    on: { type: 'string', enum: ['', 'on', 'off'], description: 'Turn the alerts on or off, or "" to keep.' },
+  }),
+};
+
 const HERMES: ToolSpec = {
   name: 'ask_hermes',
   description:
@@ -853,7 +866,7 @@ const HERMES: ToolSpec = {
 
 export function toolSpecs(opts: { wanikani: boolean; google: Google | null; maps: boolean; pictures?: boolean; hermes?: boolean }): ToolSpec[] {
   const g = opts.google;
-  return [...CORE, ...PREFERENCES, CHARACTER, VOICE_STYLE, ...MONEY, ...(g?.has('gmail') ? [MONEY_EMAIL] : []), ...HEALTH, ...LESSONS, ...ROLEPLAY, ...(opts.wanikani ? [WANIKANI, REVIEW_SCHEDULE] : []), ...(g ? GOOGLE.filter(([f]) => g.has(f)).map(([, t]) => t) : []), ...(g?.has('drive') ? WATCH : []), ...(opts.maps ? MAPS : []), ...(opts.pictures ? PICTURES : []), ...(opts.hermes ? [HERMES] : [])];
+  return [...CORE, ...PREFERENCES, CHARACTER, VOICE_STYLE, ...MONEY, ...(g?.has('gmail') ? [MONEY_EMAIL] : []), ...HEALTH, ...LESSONS, ...ROLEPLAY, ...(opts.wanikani ? [WANIKANI, REVIEW_SCHEDULE] : []), ...(g ? GOOGLE.filter(([f]) => g.has(f)).map(([, t]) => t) : []), ...(g?.has('drive') ? WATCH : []), ...(opts.maps ? [...MAPS, ...(g?.has('calendar') ? [COMMUTE] : [])] : []), ...(opts.pictures ? PICTURES : []), ...(opts.hermes ? [HERMES] : [])];
 }
 
 const STAGES = ['Lesson', 'Apprentice 1', 'Apprentice 2', 'Apprentice 3', 'Apprentice 4', 'Guru 1', 'Guru 2', 'Master', 'Enlightened', 'Burned'];
@@ -1660,6 +1673,16 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         if (!ctx.maps) return fail('Google Maps is not connected (GOOGLE_MAPS_API_KEY is not set).');
         const city = ctx.store.settings().city;
         return ok(formatPlaces(await ctx.maps.searchPlaces(s('query'), city)));
+      }
+      case 'commute_set': {
+        const err = updateCommute(ctx.store, {
+          ...(s('from') ? { from: s('from') } : {}),
+          mode: s('mode'),
+          ...(Number(a.buffer_minutes) >= 0 && a.buffer_minutes !== undefined && a.buffer_minutes !== '' ? { buffer: a.buffer_minutes } : {}),
+          ...(s('on') ? { on: s('on') === 'on' } : {}),
+        });
+        if (err) return fail(err);
+        return ok(new Commute(ctx.store, ctx.google, ctx.maps ?? null, tz).statusText(now));
       }
       case 'maps_travel_time': {
         if (!ctx.maps) return fail('Google Maps is not connected (GOOGLE_MAPS_API_KEY is not set).');

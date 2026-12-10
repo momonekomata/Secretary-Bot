@@ -16,6 +16,7 @@ import { airQuality, aqiCategory } from './weather';
 import { fetchWaniKani } from './wanikani';
 import { inflight } from './inflight';
 import { weeklyInsights } from './patterns';
+import type { Commute } from './commute';
 import { backupDoneText, backupDue, backupProblem, runBackup } from './backup';
 import type { Google } from './google';
 import { DEFAULT_REVIEW_COUNT, MAX_REVIEW_TIMES, scheduledReview, type Reviews } from './review';
@@ -69,6 +70,7 @@ export function isDue(job: DailyJob, now: Date, timeZone: string, lastRanOn: str
 export class Scheduler {
   private timer?: NodeJS.Timeout;
   private running = new Set<string>();
+  private commuteAt = 0;
   readonly jobs: DailyJob[];
 
   constructor(
@@ -81,6 +83,7 @@ export class Scheduler {
     private readonly health: HealthData | null = null,
     private readonly reviews: Reviews | null = null,
     private readonly google: Google | null = null,
+    private readonly commute: Commute | null = null,
   ) {
     this.jobs = this.buildJobs();
   }
@@ -264,6 +267,22 @@ export class Scheduler {
         .track(`job ${job.key}`, job.run())
         .catch((e) => this.log(`Job ${job.key} failed:`, (e as Error).message))
         .finally(() => this.running.delete(job.key));
+    }
+    // Time-to-leave alerts: calendar events with a place, checked every 5 minutes.
+    const first = this.cfg.notifyChats[0];
+    if (this.commute && first && !this.running.has('commute') && now.getTime() - this.commuteAt >= 5 * 60_000) {
+      this.commuteAt = now.getTime();
+      this.running.add('commute');
+      const commute = this.commute;
+      void inflight
+        .track(
+          'commute',
+          commute.check(now).then(async (alerts) => {
+            for (const a of alerts) await this.channels.send(first, a);
+          }),
+        )
+        .catch((e) => this.log('Commute check failed:', (e as Error).message))
+        .finally(() => this.running.delete('commute'));
     }
     if (!this.running.has('weight')) {
       this.running.add('weight');

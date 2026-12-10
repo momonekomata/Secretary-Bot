@@ -323,7 +323,7 @@ export class Secretary {
   /** A shared location becomes the weather / nearby-places city. */
   private async location(loc: { lat: number; lon: number }): Promise<string> {
     const city = await reverseGeocode(loc.lat, loc.lon);
-    this.store.updateSettings({ city });
+    this.store.updateSettings({ city, lastLocation: { lat: loc.lat, lon: loc.lon, at: new Date().toISOString() } });
     let weather = '';
     try {
       const [f, aq] = await Promise.all([forecast(city), airQuality(city).catch(() => null)]);

@@ -90,6 +90,7 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | `/gdone <number or words>` | Tick off a Google Task |
 | `/drive [search]` | Recent or matching Google Drive files |
 | `/places <what>` | Find places, e.g. `/places ramen near Asok` |
+| `/commute` | "Leave by" alerts before calendar events with a place; `/commute from <address>`, `mode transit`, `buffer 15`, `off`/`on` |
 
 ### News, weather and briefings
 | Command | What it does |
@@ -245,6 +246,15 @@ Needs Google connected (SETUP-GUIDE Part 3). Just ask in plain words; the AI use
 Needs `GOOGLE_MAPS_API_KEY`.
 - **Places:** `/places ramen near Asok`, or "find a quiet café near me" after sharing your location.
 - **Travel time:** "How long to Suvarnabhumi by car at 6pm?" It knows driving, motorbike, walking, cycling and public transport.
+- **Time to leave:** for calendar events with a place in the next few hours, Runa checks the travel time with live
+  traffic and messages you about 10 minutes before you need to set off ("🚗 Leave by 14:20 for Dentist at 15:00:
+  30 min by car, plus 10 min to spare"), or "⏰ Leave now" if it's already late. Online meetings (Zoom, Meet, Teams,
+  links), all-day events and places under 5 minutes away are skipped. Each event gets one message.
+  - It starts from the location you shared in the chat in the last 3 hours, otherwise from your saved address:
+    `/commute from <address>` (or tell Runa "I usually leave from home, <address>").
+  - `/commute` shows the settings; `/commute mode transit` (drive, transit, walk, bicycle, motorbike),
+    `/commute buffer 15` (minutes to spare), `/commute off` / `on`.
+  - The key needs the **Routes API** enabled. Each event costs a few route lookups (about US$0.01 each).
 
 ---
 
