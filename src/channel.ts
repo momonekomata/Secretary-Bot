@@ -1,6 +1,7 @@
 import { BudgetExceeded, type Agent, type IncomingImage } from './agent';
 import { importThaiFcdFile, importThaiFcdLink } from './thaifcd';
-import { findBarcodes } from './barcode';
+import { findBarcodes, findSlipQr } from './barcode';
+import { slipQrNote } from './slipqr';
 import type { Usage } from './models';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -279,7 +280,8 @@ export class Secretary {
         opened = t(`🔓 Opened with ${u.label}.\n\n`, `🔓 เปิดด้วย${u.label}\n\n`);
       }
       const f = fileToInput(m.file.name, m.file.mime, data);
-      const ask = m.text || FILE_ASK;
+      const notes = await this.photoNotes(m.chatKey, f.images ?? []);
+      const ask = [m.text || FILE_ASK, notes].filter(Boolean).join('\n');
       return {
         text: opened + await this.agent.reply({
           chatKey: m.chatKey,
@@ -294,10 +296,28 @@ export class Secretary {
     }
     if (!m.text && !m.images?.length) return null;
     // Product barcodes in photos are read here (on the NAS, no AI) and passed on, so the AI can look the food up.
-    const codes = m.images?.length ? [...new Set((await Promise.all(m.images.map((i) => findBarcodes(Buffer.from(i.data, 'base64'))))).flat())] : [];
-    const text = codes.length ? `${m.text}\n[Barcode in the photo: ${codes.join(', ')}]`.trim() : m.text;
+    const notes = await this.photoNotes(m.chatKey, m.images ?? []);
+    const text = notes ? `${m.text}\n${notes}`.trim() : m.text;
     const reply = await this.agent.reply({ chatKey: m.chatKey, text, images: m.images, userName: m.userName });
     return { text: reply, ...(mode === 'always' ? { speak: reply } : {}) };
+  }
+
+  /**
+   * Read on the NAS (no AI) from the photos and passed on to the AI: product barcodes, so it can look the food up,
+   * and bank slip QR codes, whose transaction ref finds a slip that was already logged from any copy of it.
+   */
+  private async photoNotes(chatKey: string, images: { data: string }[]): Promise<string> {
+    if (!images.length) return '';
+    const found = await Promise.all(
+      images.map(async (i, n) => {
+        const buf = Buffer.from(i.data, 'base64');
+        const [codes, qr] = await Promise.all([findBarcodes(buf), findSlipQr(buf)]);
+        return { photo: n + 1, codes, qr };
+      }),
+    );
+    const codes = [...new Set(found.flatMap((f) => f.codes))];
+    const slips = found.flatMap((f) => (f.qr ? [{ photo: f.photo, qr: f.qr }] : []));
+    return [codes.length ? `[Barcode in the photo: ${codes.join(', ')}]` : '', slips.length ? slipQrNote(slips, this.store.money(chatKey)) : ''].filter(Boolean).join('\n');
   }
 
   /** A shared location becomes the weather / nearby-places city. */
