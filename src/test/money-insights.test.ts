@@ -127,6 +127,43 @@ describe('repeating charges', () => {
   });
 });
 
+describe('purchases that only look like subscriptions', () => {
+  it('leaves out in-game buys: different items, game words, or charges off the monthly cycle', async () => {
+    const { store, log } = setup();
+    // Two packs at one price about a month apart, but the notes say different things were bought.
+    await log({ date: '2026-10-13', amount: 350, category: 'fun', payee: 'Made-up Games Ltd', note: 'Season Cruise Pass' });
+    await log({ date: '2026-11-09', amount: 350, category: 'fun', payee: 'Made-up Games Ltd', note: 'Surprise Lucky Bag' });
+    // Gems: named as such.
+    await log({ date: '2026-09-02', amount: 179, category: 'fun', payee: 'Another Game Co', note: '300 gems' });
+    await log({ date: '2026-10-02', amount: 179, category: 'fun', payee: 'Another Game Co', note: '300 gems' });
+    // Same price, monthly on average, but bought on no cycle (10 days, then 50).
+    for (const d of ['2026-08-01', '2026-08-11', '2026-09-30', '2026-10-29']) await log({ date: d, amount: 99, category: 'fun', payee: 'Third Game Studio' });
+    // A real one with month names in its notes still counts.
+    await log({ date: '2026-09-05', amount: 159, category: 'subscriptions', payee: 'MusicCo', note: 'MusicCo September' });
+    await log({ date: '2026-10-05', amount: 159, category: 'subscriptions', payee: 'MusicCo', note: 'MusicCo October' });
+    expect(findSubscriptions(store.money(chat), '2026-11-10').map((s) => s.payee)).toEqual(['MusicCo']);
+  });
+
+  it('"not a subscription" drops a found one for good, and saving it again brings it back', async () => {
+    const { store, log, command, tool } = setup();
+    for (const d of ['2026-09-12', '2026-10-12']) await log({ date: d, amount: 250, category: 'fun', payee: 'Made-up Arcade' });
+    expect(subscriptionsText(store, chat, NOW, TZ)).toContain('Made-up Arcade');
+    expect(await command('/subscriptions remove made-up arcade')).toBe("🔁 Got it: Made-up Arcade isn't a subscription. I won't list it or remind you about it again.");
+    expect(subscriptionsText(store, chat, NOW, TZ)).not.toContain('Made-up Arcade');
+    await log({ date: '2026-11-12', amount: 250, category: 'fun', payee: 'Made-up Arcade' });
+    expect(subscriptionReminders(store, chat, at('2026-12-11', 21), TZ)).toEqual([]);
+    // Through the AI's tool, for a saved one the user says isn't one either.
+    await tool('subscription_set', { name: 'Made-up Club', amount: 500, cadence: 'monthly', next_date: '2026-11-20' });
+    expect((await tool('subscription_set', { name: 'Made-up Club', not_subscription: true })).content).toMatch(/no longer counted as a subscription.*removed too/);
+
+    expect(store.budget(chat).notSubscriptions).toEqual(['Made-up Arcade', 'Made-up Club']);
+    expect((await tool('subscription_set', { name: 'Nothing Like This', remove: true })).isError).toBe(true);
+    // Saving it as a subscription after all undoes the "not one".
+    await tool('subscription_set', { name: 'Made-up Arcade', amount: 250, cadence: 'monthly', next_date: '2026-12-12' });
+    expect(store.budget(chat).notSubscriptions).toEqual(['Made-up Club']);
+  });
+});
+
 describe('subscriptions the user tells about', () => {
   it('are saved from chat or a command, listed with their charges, and reminded the evening before', async () => {
     const { store, tool, log, command } = setup();

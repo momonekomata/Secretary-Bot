@@ -142,7 +142,7 @@ function subscriptionsCard(d) {
     const how = x.saved
       ? T(x.cadence === 'monthly' ? 'subSavedMonthly' : 'subSavedYearly', { day: x.saved.day, next: short(x.next), last: x.last ? short(x.last) : '—' })
       : T(x.cadence === 'monthly' ? 'subMonthly' : 'subYearly', { n: x.count, d: short(x.last), next: short(x.next) });
-    return `<li><span class="grow">${x.saved ? '📌 ' : ''}${esc(x.payee)}<br><span class="muted small">${esc(how)}</span></span><span class="time">${baht(x.amount)}</span>${x.saved ? `<button class="icon-del" type="button" data-delsub="${esc(x.payee)}" aria-label="${esc(T('delete'))}">🗑</button>` : ''}</li>`;
+    return `<li><span class="grow">${x.saved ? '📌 ' : ''}${esc(x.payee)}<br><span class="muted small">${esc(how)}</span></span><span class="time">${baht(x.amount)}</span><button class="icon-del" type="button" data-delsub="${esc(x.payee)}" aria-label="${esc(T(x.saved ? 'delete' : 'notSubscription'))}" title="${esc(T(x.saved ? 'delete' : 'notSubscription'))}">${x.saved ? '🗑' : '✕'}</button></li>`;
   };
   return `<section class="card"><h2>🔁 ${esc(T('subscriptions'))}${active.length ? ` · ${esc(T('perMonthShort', { n: baht(perMonth) }))}` : ''}</h2>
     ${active.length ? `<ul class="list">${active.map(row).join('')}</ul>` : `<p class="small muted" style="margin:0">${esc(T('subsHint'))}</p>`}
@@ -378,6 +378,7 @@ export async function render(el, ctx, back = 0, filter = '') {
   });
   el.querySelectorAll('[data-delsub]').forEach((b) =>
     b.addEventListener('click', async () => {
+      if (b.textContent === '✕' && !confirm(T('confirmNotSubscription'))) return;
       await api('/subscriptions', { method: 'PUT', body: { name: b.dataset.delsub, remove: true } });
       toast(T('saved'));
       await render(el, ctx, back, filter);

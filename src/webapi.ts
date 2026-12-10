@@ -9,7 +9,7 @@ import { bodyNumbers, totals as foodTotals } from './health';
 import { lang, t } from './i18n';
 import { dueLessons, quizPrompt } from './lessons';
 import { cleanLoan, findLoan, loanStatus, setLoan } from './loans';
-import { allSubscriptions, cleanSubscription, monthSummary, setSubscription } from './insights';
+import { allSubscriptions, cleanSubscription, dismissSubscription, monthSummary, setSubscription } from './insights';
 import { byMethod, cardBalances, cardEntries, cardOf, cleanCardInfo, cleanPayeeLimit, payeeSpent, setCardInfo, setPayeeLimit, CATEGORY_KEYS, findMethod, flowOf, labelOf, methodLabel, methodOf, PAY_METHOD_KEYS, periodOf, totals as moneyTotals } from './money';
 import type { Pictures } from './pictures';
 import { DEFAULT_NAG_MINUTES, DEFAULT_STOP_AT, isDoneOn, markDone } from './reminders';
@@ -696,7 +696,8 @@ export function apiRoutes(deps: ApiDeps): Route[] {
           const name = String(body.name ?? '').trim();
           if (!name) throw new HttpError(400, t('Which subscription?', 'ค่าสมาชิกอะไร?'));
           if (body.remove === true) {
-            setSubscription(store, user.chatKey, name, null);
+            // A saved one is forgotten; one found in the log is no longer counted as a subscription.
+            dismissSubscription(store, user.chatKey, name, localClock(new Date(), tz).day);
             return { json: { ok: true } };
           }
           const sub = cleanSubscription(name, body.amount, body.cadence, body.date);

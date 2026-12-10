@@ -30,7 +30,7 @@ import { foodLine } from './fooddb';
 import { cleanLoan, findLoan, loanLine, loanStatus, setLoan } from './loans';
 import { NO_VERTEX, cleanTable } from './cloudbill';
 import { baht, billLine, budgetAlerts, cardBalances, cleanCardInfo, cleanPayeeLimit, payeeLines, payeeSpent, periodOf, setCardInfo, setPayeeLimit, CATEGORY_KEYS, findCategory, findMethod, report, scanEmail, scanSummary, txnLine } from './money';
-import { cleanSubscription, monthSummary, nextCharge, setSubscription, subscriptionsText } from './insights';
+import { cleanSubscription, dismissedText, dismissSubscription, monthSummary, nextCharge, setSubscription, subscriptionsText } from './insights';
 import { allFindings, insightsText } from './patterns';
 import { Commute, updateCommute } from './commute';
 import { formatReport, healthImport, importFromDrive } from './samsungexport';
@@ -635,8 +635,9 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
           };
         }
         if (word === 'remove' || word === 'delete' || word === 'off') {
-          const gone = rest.length ? setSubscription(store, chatKey, rest.join(' '), null) : undefined;
-          return { text: gone ? t(`🔁 Forgot ${gone.name}.`, `🔁 ลบ ${gone.name} แล้ว`) : t(`🔁 No saved subscription called "${rest.join(' ')}".`, `🔁 ไม่มีค่าสมาชิกชื่อ "${rest.join(' ')}" ที่บันทึกไว้`) };
+          if (!rest.length) return { text: help };
+          const name = rest.join(' ');
+          return { text: dismissedText(dismissSubscription(store, chatKey, name, localDay(now, cfg.timezone)), name) };
         }
         if (word === 'help') return { text: help };
         return { text: subscriptionsText(store, chatKey, now, cfg.timezone) };

@@ -68,21 +68,28 @@ function byAmount(txns: Txn[], tolerance: number): Txn[][] {
  * Charges that repeat: at the same payee, about the same amount, about once a month (26-35 days apart) or once a year
  * (350-380). Two charges are enough when the amount is the same; shops visited often don't count.
  */
-export function findSubscriptions(txns: Txn[], today: string): Subscription[] {
+export function findSubscriptions(txns: Txn[], today: string, notSubscriptions: string[] = []): Subscription[] {
   const spending = txns.filter((x) => !x.currency && flowOf(x.category) === 'out' && !['loan', 'transfer'].includes(x.category)).sort((a, b) => a.day.localeCompare(b.day));
   const out: Subscription[] = [];
   for (const group of byPayee(spending)) {
     if (group.length < 2) continue;
+    if (notSubscriptions.some((n) => isNamed(group[0].payee, n))) continue; // the user said it isn't one
+    if (group.some((x) => IN_GAME.test(`${x.payee} ${x.note ?? ''}`))) continue; // gems, coins, top-ups in a game
     for (const run of byAmount(group, 0.1)) {
       if (run.length < 2) continue;
       const months = new Set(run.map((x) => x.day.slice(0, 7))).size;
       if (run.length / months > 1.25) continue; // several a month: a shop, not a subscription
+      if (differentItems(run)) continue; // notes name different things bought: separate purchases at one price
       const amounts = run.map((x) => x.amount);
       if (run.length === 2 && Math.max(...amounts) > Math.min(...amounts) * 1.02) continue;
       const gaps = run.slice(1).map((x, i) => gapDays(run[i].day, x.day));
       const g = median(gaps);
       const cadence = g >= 26 && g <= 35 ? 'monthly' : g >= 350 && g <= 380 ? 'yearly' : null;
       if (!cadence) continue;
+      // A subscription keeps to its cycle: never two charges within three weeks, and most gaps (two in three) on the
+      // cycle. Purchases that just happen to be about a month apart on average don't.
+      const [lo, hi] = cadence === 'monthly' ? [26, 35] : [350, 380];
+      if (gaps.some((d) => d < 20) || gaps.filter((d) => d >= lo && d <= hi).length < Math.ceil((gaps.length * 2) / 3)) continue;
       const last = run[run.length - 1];
       const step = cadence === 'monthly' ? 1 : 12;
       let next = addMonths(last.day, step);
@@ -103,6 +110,24 @@ export function findSubscriptions(txns: Txn[], today: string): Subscription[] {
 }
 
 const textHas = (text: string, name: string) => !!norm(name) && norm(text).includes(norm(name));
+/** A payee and a name the user gave for it, one inside the other ("Game Studio" for "GAME STUDIO (HK) LTD"). */
+const isNamed = (payee: string, name: string) => textHas(payee, name) || textHas(name, payee);
+
+/**
+ * True when the charges' notes say different things were bought ("Season pass", then "Lucky bag"): two notes that
+ * share no word of 4+ letters (months, years and numbers aside). "Netflix November" and "Netflix December" share one.
+ */
+export function differentItems(run: Txn[]): boolean {
+  const MONTH_WORDS = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*$|^\d+$/;
+  const words = (n: string) => new Set(n.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 4 && !MONTH_WORDS.test(w)));
+  const notes = run.map((x) => words(x.note ?? '')).filter((w) => w.size);
+  if (notes.length < 2) return false;
+  for (let i = 0; i < notes.length; i++) for (let j = i + 1; j < notes.length; j++) if ([...notes[i]].some((w) => notes[j].has(w))) return false;
+  return true;
+}
+
+/** Purchases inside games: bought whenever, often at the same price, never a subscription. */
+const IN_GAME = /\b(gems?|diamonds?|crystals?|robux|v-?bucks|gacha|in-?game|game ?top-?up|lucky ?bag)\b|เติมเกม|เติมเพชร|เพชร|กาชา/i;
 const sameSub = (s: SavedSubscription, payee: string, amount: number) =>
   (textHas(payee, s.name) || samePayee(payee, s.name)) && Math.abs(amount - s.amount) <= s.amount * 0.15;
 
@@ -143,8 +168,34 @@ export function setSubscription(store: Store, chatKey: string, name: string, sub
   const key = norm(sub?.name ?? name);
   const old = all.find((s) => norm(s.name) === key) ?? (sub ? undefined : all.find((s) => textHas(s.name, name) || textHas(name, s.name)));
   const rest = all.filter((s) => s !== old);
-  store.updateBudget(chatKey, { subscriptions: sub ? [...rest, sub] : rest.length ? rest : undefined });
+  // Saving one undoes an earlier "that's not a subscription" for the same name.
+  const not = (store.budget(chatKey).notSubscriptions ?? []).filter((n) => !(sub && isNamed(sub.name, n)));
+  store.updateBudget(chatKey, { subscriptions: sub ? [...rest, sub] : rest.length ? rest : undefined, notSubscriptions: not.length ? not : undefined });
   return old;
+}
+
+/**
+ * "That's not a subscription" (or /subscriptions remove): forgets a saved one with that name, and when the charges
+ * were only found in the log, stops counting that payee as one. `notOne` says so even when a saved one was forgotten.
+ * Returns what changed, or null when nothing by that name was found.
+ */
+export function dismissSubscription(store: Store, chatKey: string, name: string, today: string, notOne = false): { forgot?: string; ignored?: string } | null {
+  const forgot = setSubscription(store, chatKey, name, null)?.name;
+  const found = findSubscriptions(store.money(chatKey), today, store.budget(chatKey).notSubscriptions).find((f) => isNamed(f.payee, name));
+  const ignore = (notOne || !forgot) && (found || notOne) ? (found?.payee ?? name.trim()) : undefined;
+  if (ignore) {
+    const not = store.budget(chatKey).notSubscriptions ?? [];
+    if (!not.some((n) => norm(n) === norm(ignore))) store.updateBudget(chatKey, { notSubscriptions: [...not, ignore].slice(-100) });
+  }
+  if (!forgot && !ignore) return null;
+  return { ...(forgot ? { forgot } : {}), ...(ignore ? { ignored: ignore } : {}) };
+}
+
+/** What /subscriptions remove and the app say after dismissSubscription. */
+export function dismissedText(r: { forgot?: string; ignored?: string } | null, name: string): string {
+  if (!r) return t(`🔁 Nothing called "${name}" among your subscriptions.`, `🔁 ไม่พบ "${name}" ในรายการค่าสมาชิก`);
+  if (r.ignored) return t(`🔁 Got it: ${r.ignored} isn't a subscription. I won't list it or remind you about it again.`, `🔁 รับทราบ: ${r.ignored} ไม่ใช่ค่าสมาชิก จะไม่แสดงหรือเตือนอีก`);
+  return t(`🔁 Forgot ${r.forgot}.`, `🔁 ลบ ${r.forgot} แล้ว`);
 }
 
 /** The subscriptions the user told about (with their charges found in the log), then the ones found only in the log. */
@@ -165,7 +216,7 @@ export function allSubscriptions(store: Store, chatKey: string, today: string): 
       saved: { day: s.day, ...(s.month ? { month: s.month } : {}) },
     };
   });
-  const found = findSubscriptions(store.money(chatKey), today).filter((f) => !saved.some((s) => sameSub(s, f.payee, f.amount)));
+  const found = findSubscriptions(store.money(chatKey), today, store.budget(chatKey).notSubscriptions).filter((f) => !saved.some((s) => sameSub(s, f.payee, f.amount)));
   return [...told.sort((a, b) => b.perMonth - a.perMonth), ...found];
 }
 

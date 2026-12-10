@@ -380,7 +380,12 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
   - it's worked out from the log: the same payee and about the same amount, about a month (or a year) apart;
   - each one shows the next expected charge, plus the total per month and per year;
   - ones that seem to have stopped are listed separately;
-  - shops you visit often aren't counted.
+  - shops you visit often aren't counted, nor are charges off a regular cycle (two within three weeks, or most gaps
+    not about a month);
+  - in-game purchases aren't counted: notes naming different items (a pass, then a lucky bag), or gems, diamonds and
+    other game currency.
+  - **Not a subscription?** Tell Runa ("that's not a subscription"), send `/subscriptions remove <name>`, or tap ✕ next
+    to it in the app. It won't be listed or reminded about again. Saving it as a subscription later brings it back.
 
   In the app: Money → 🔁 Repeating charges.
 - **Tell her your subscriptions:** "I pay Netflix ฿419 on the 5th", "iCloud ฿1,200 every year on 10 June", or
