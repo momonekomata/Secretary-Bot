@@ -14,6 +14,7 @@ import { localClock, parseHHMM } from './time';
 import { resolveCity } from './tools';
 import { airQuality, aqiCategory } from './weather';
 import { fetchWaniKani } from './wanikani';
+import { inflight } from './inflight';
 import { backupDoneText, backupDue, backupProblem, runBackup } from './backup';
 import type { Google } from './google';
 import { DEFAULT_REVIEW_COUNT, MAX_REVIEW_TIMES, scheduledReview, type Reviews } from './review';
@@ -251,8 +252,8 @@ export class Scheduler {
       if (this.running.has(job.key) || !isDue(job, now, this.cfg.timezone, this.store.ranOn(`job:${job.key}`))) continue;
       this.store.markRan(`job:${job.key}`, day); // mark first so a failure can't cause a retry storm
       this.running.add(job.key);
-      job
-        .run()
+      inflight
+        .track(`job ${job.key}`, job.run())
         .catch((e) => this.log(`Job ${job.key} failed:`, (e as Error).message))
         .finally(() => this.running.delete(job.key));
     }

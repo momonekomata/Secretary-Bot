@@ -6,6 +6,7 @@ import type { Config } from './config';
 import { hasFfmpeg, toOggOpus } from './audio';
 import { fileTooBig, MAX_FILE_BYTES, UserFacingError, voiceTooLong } from './documents';
 import { lang, t, type Lang } from './i18n';
+import { inflight } from './inflight';
 import { MENU, menuFor } from './menu';
 import type { AudioInput } from './voice';
 
@@ -268,9 +269,11 @@ export class Telegram implements Channel {
     while (!this.stopped) {
       try {
         const updates = await this.call<TgUpdate[]>('getUpdates', { offset, timeout: this.pollSeconds, allowed_updates: ['message', 'callback_query'] });
+        // Stopping: leave these unconfirmed (no next getUpdates), so Telegram hands them to the bot after the restart.
+        if (this.stopped) break;
         for (const u of updates) {
           offset = u.update_id + 1;
-          void this.handleUpdate(u);
+          void this.track(u);
         }
       } catch (e) {
         this.log('Telegram poll error:', (e as Error).message);
@@ -281,6 +284,23 @@ export class Telegram implements Channel {
 
   stop() {
     this.stopped = true;
+  }
+
+  /** Handles an update as tracked work, so a stop waits for the reply (and says so if it can't). */
+  track(u: TgUpdate): Promise<void> {
+    const chatId = u.message?.chat.id ?? u.callback_query?.message?.chat.id;
+    const abandon =
+      chatId === undefined
+        ? undefined
+        : () =>
+            this.send(
+              String(chatId),
+              t(
+                "⚠️ I'm restarting for an update and couldn't finish answering that. Please send it again in a minute.",
+                '⚠️ ฉันกำลังรีสตาร์ตเพื่ออัปเดต เลยตอบข้อความนั้นไม่ทัน รบกวนส่งใหม่อีกครั้งในอีกสักนาทีนะ',
+              ),
+            );
+    return inflight.track('telegram', this.handleUpdate(u), abandon);
   }
 
   /** Language the "/" menu was last registered in. */
