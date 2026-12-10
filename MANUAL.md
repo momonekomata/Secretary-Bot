@@ -936,7 +936,8 @@ address. The bot uses the first chat in `BOT_NOTIFY_CHATS`.
 - `GET /api/ping` checks the key. Every call needs the header `Authorization: Bearer <BOT_API_KEY>`.
 - Questions from Hermes use the bot's AI and count towards `/stats` and `/limit`.
 - The bot can't hand a task back to Hermes from these calls, so the two can't loop.
-- Publish the bot's port (8787) only on your home network or Tailscale, never the open internet.
+- Keep the bot's port on the NAS itself (`127.0.0.1:8787:8787` in docker-compose.yml) and reach it through Tailscale
+  Funnel or the NAS reverse proxy; never open 8787 to the internet.
 
 ---
 

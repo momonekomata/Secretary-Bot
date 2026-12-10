@@ -429,8 +429,8 @@ The bot serves an app (installable on the phone's home screen, and opened inside
 2. **Reverse proxy.** DSM → **Control Panel → Login Portal → Advanced → Reverse Proxy → Create**:
    source **HTTPS**, host `runa.yourname.synology.me`, port **443** → destination **HTTP**, `localhost`, port **8787**.
    Assign the certificate to it (Certificate → Settings).
-3. **The port.** In `docker-compose.yml`, the bot publishes `8787`. To let only the reverse proxy reach it, use
-   `- "127.0.0.1:8787:8787"`.
+3. **The port.** `docker-compose.yml` publishes it as `- "127.0.0.1:8787:8787"`, so only the NAS itself (the reverse
+   proxy, Tailscale Funnel) reaches the bot, not other devices on your network. Keep it that way.
 4. **Tell the bot.** Add `PUBLIC_URL: "https://runa.yourname.synology.me"` to the bot's environment and re-create it
    (Container Manager → Project → **Build**).
 5. Send `/app` in Telegram. The chat also gets a **Runa** button next to the message box.

@@ -24,8 +24,11 @@ services:
     # Only needed for LINE (webhook, voice replies, file links) or Telegram webhook mode; polling Telegram
     # needs no open port. Expose it to the internet with Tailscale Funnel or a Cloudflare Tunnel (below),
     # then set PUBLIC_URL in data/.env.
+    # 127.0.0.1 keeps the port on the NAS itself: Tailscale Funnel/Serve on the NAS and the cloudflared container
+    # below still reach it, but other devices on your home network can't. Use "8787:8787" only if you open the
+    # app by the NAS's LAN address.
     ports:
-      - "8787:8787"
+      - "127.0.0.1:8787:8787"
     labels:
       - com.centurylinklabs.watchtower.enable=true
 
