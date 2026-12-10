@@ -73,6 +73,8 @@ const STRINGS = {
   youAsked: ['You asked', 'คุณถาม'],
   quizMe: ['Quiz me', 'ทดสอบฉัน'],
   delete: ['Delete', 'ลบ'],
+  notSubscription: ['Not a subscription', 'ไม่ใช่ค่าสมาชิก'],
+  confirmNotSubscription: ['Not a subscription? It won\'t be listed or reminded about again.', 'ไม่ใช่ค่าสมาชิกใช่ไหม? จะไม่แสดงหรือเตือนอีก'],
   deleted: ['Deleted', 'ลบแล้ว'],
   confirmDelete: ['Delete this?', 'ลบรายการนี้?'],
   quizzes: ['Quizzes', 'แบบทดสอบ'],

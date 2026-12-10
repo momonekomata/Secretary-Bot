@@ -14,7 +14,7 @@ import { usdaLine, usdaSearch } from './nutrition';
 import { fetchThaiFcd, saveThaiFcd, thaiFcdRef } from './thaifcd';
 import { cleanLoan, findLoan, loanLine, loanPaymentNote, loanPlanText, loanStatus, setLoan } from './loans';
 import { accountLine, accountsLine, accountStatuses, cleanAccountName, findAccount, sameAccount, setAccount, touchedAccounts } from './accounts';
-import { cleanSubscription, monthSummary, nextCharge, setSubscription, subscriptionsText } from './insights';
+import { cleanSubscription, dismissSubscription, monthSummary, nextCharge, setSubscription, subscriptionsText } from './insights';
 import { allFindings, insightsText } from './patterns';
 import { anchorFromStatement, checkStatement, saveCardStatement, type StatementInput } from './statements';
 import { budgetAlerts, cardInfoFor, cardPaymentCheck, cardStatus, statementDates, cleanCardInfo, cleanPayeeLimit, payeeSpent, periodOf, setPayeeLimit, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, newBatch, sumNumbers, report, scanEmail, scanSummary, txnLine } from './money';
@@ -421,13 +421,15 @@ const MONEY: ToolSpec[] = [
     name: 'subscription_set',
     description:
       'Save a subscription the user pays (a streaming service, an app, a membership, a phone plan): its name, amount and when it is charged. ' +
-      'The user is reminded the evening before each charge, and it is listed with the repeating charges found in the log. remove: true forgets it.',
+      'The user is reminded the evening before each charge, and it is listed with the repeating charges found in the log. remove: true forgets it. ' +
+      'not_subscription: true when the user says a listed charge is not a subscription (e.g. in-game purchases at the same price): it is dropped from the list and its reminders for good, whether it was saved or found in the log.',
     parameters: obj({
       name: str('The service as it appears on the bill or card statement when known, e.g. "Netflix".'),
       amount: num('Amount per charge, THB.'),
       cadence: { type: 'string', enum: ['monthly', 'yearly'], description: 'How often it is charged.' },
       next_date: str('A charge date, YYYY-MM-DD (the next one, or any past one): its day (and month, for yearly) is what counts. Ask if the user did not say.'),
       remove: { type: 'boolean', description: 'Forget this subscription instead.' },
+      not_subscription: { type: 'boolean', description: 'The user says this payee is not a subscription: stop listing and reminding about it. Only the name is needed.' },
     }),
   },
   {
@@ -1355,9 +1357,11 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         return ok(`Saved: ${limit.name} (${limit.words.join(', ')}) limited to ${limit.limit} THB a month. This budget month so far: ${spent} THB. The user is warned at 80% and when it's passed.`);
       }
       case 'subscription_set': {
-        if (a.remove === true) {
-          const gone = setSubscription(ctx.store, ctx.chatKey, String(a.name ?? ''), null);
-          return gone ? ok(`Forgot ${gone.name}.`) : fail(`No saved subscription called "${a.name}".`);
+        if (a.remove === true || a.not_subscription === true) {
+          const name = String(a.name ?? '');
+          const r = dismissSubscription(ctx.store, ctx.chatKey, name, localClock(now, tz).day, a.not_subscription === true);
+          if (!r) return fail(`Nothing called "${name}" is saved or found among the repeating charges.`);
+          return ok(r.ignored ? `${r.ignored} is no longer counted as a subscription (no listing, no reminders).${r.forgot ? ` The saved ${r.forgot} was removed too.` : ''}` : `Forgot ${r.forgot}.`);
         }
         const sub = cleanSubscription(a.name, a.amount, a.cadence, a.next_date);
         if (!sub) return fail('Give the name, an amount above 0 and a charge date (YYYY-MM-DD).');

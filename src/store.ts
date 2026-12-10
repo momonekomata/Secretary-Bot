@@ -146,6 +146,8 @@ export interface Budget {
   subscriptions?: { name: string; amount: number; cadence: 'monthly' | 'yearly'; day: number; month?: number }[];
   /** Repeating charges found in the log that the user was already told about (payee:cadence). */
   subscriptionsSeen?: string[];
+  /** Payees the user said aren't subscriptions (e.g. in-game purchases bought now and then at the same price). */
+  notSubscriptions?: string[];
 }
 
 /** A food in the user's own database (by barcode, from a nutrition label, or corrected by the user). */
