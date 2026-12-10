@@ -16,12 +16,13 @@ export const GOOGLE_SCOPES = [
   `${S}documents`, // create and add to Google Docs
   `${S}spreadsheets`, // read and add rows to Google Sheets
   `${S}contacts.readonly`, // look up people's email addresses and phone numbers
+  `${S}drive.file`, // only files the bot itself creates: the encrypted backups in "Runa backups"
 ];
 
 /** Scopes granted by the first version of the bot, assumed when token.json doesn't list them. */
 const ORIGINAL_SCOPES = [`${S}calendar.events`, `${S}gmail.readonly`, `${S}gmail.compose`, `${S}tasks`, `${S}drive.readonly`];
 
-export type GoogleFeature = 'calendar' | 'calendarList' | 'gmail' | 'tasks' | 'drive' | 'docs' | 'sheets' | 'contacts';
+export type GoogleFeature = 'calendar' | 'calendarList' | 'gmail' | 'tasks' | 'drive' | 'docs' | 'sheets' | 'contacts' | 'backup';
 
 const FEATURE_SCOPE: Record<GoogleFeature, string> = {
   calendar: `${S}calendar.events`,
@@ -32,6 +33,7 @@ const FEATURE_SCOPE: Record<GoogleFeature, string> = {
   docs: `${S}documents`,
   sheets: `${S}spreadsheets`,
   contacts: `${S}contacts.readonly`,
+  backup: `${S}drive.file`,
 };
 
 export interface OAuthClient {
@@ -522,6 +524,83 @@ export class Google {
       throw e;
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  // --- Backups (drive.file: the bot sees and changes only what it created) ---
+
+  /** The bot's own backup folder, created on first use. */
+  async backupFolder(name: string): Promise<{ id: string; link: string }> {
+    const q = `name = '${name.replace(/'/g, "\\'")}' and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='runaBackup' and value='1' } and trashed = false`;
+    const r = await this.api<{ files?: { id: string; webViewLink?: string }[] }>(
+      `https://www.googleapis.com/drive/v3/files?${new URLSearchParams({ q, fields: 'files(id,webViewLink)', pageSize: '1' })}`,
+    );
+    const found = r.files?.[0];
+    if (found) return { id: found.id, link: found.webViewLink ?? '' };
+    const made = await this.api<{ id: string; webViewLink?: string }>('https://www.googleapis.com/drive/v3/files?fields=id,webViewLink', {
+      method: 'POST',
+      body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', appProperties: { runaBackup: '1' } }),
+    });
+    return { id: made.id, link: made.webViewLink ?? '' };
+  }
+
+  /** Files in a folder the bot made, newest first. */
+  async folderFiles(folderId: string): Promise<{ id: string; name: string; createdTime: string; size: number }[]> {
+    const q = `'${folderId}' in parents and trashed = false`;
+    const r = await this.api<{ files?: { id: string; name: string; createdTime: string; size?: string }[] }>(
+      `https://www.googleapis.com/drive/v3/files?${new URLSearchParams({ q, orderBy: 'createdTime desc', pageSize: '100', fields: 'files(id,name,createdTime,size)' })}`,
+    );
+    return (r.files ?? []).map((f) => ({ id: f.id, name: f.name, createdTime: f.createdTime, size: Number(f.size ?? 0) }));
+  }
+
+  async deleteFile(id: string): Promise<void> {
+    await this.request(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  /** Uploads a file from disk in 8 MB pieces (Drive's resumable upload), so a big backup never sits in memory. */
+  async uploadFile(path: string, name: string, folderId: string, chunk = 8 * 1024 * 1024): Promise<{ id: string; link: string; size: number }> {
+    const { openSync, readSync, closeSync, fstatSync } = await import('node:fs');
+    const fd = openSync(path, 'r');
+    try {
+      const total = fstatSync(fd).size;
+      const start = await this.request('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink,size', {
+        method: 'POST',
+        headers: { 'X-Upload-Content-Type': 'application/octet-stream', 'X-Upload-Content-Length': String(total) },
+        body: JSON.stringify({ name, parents: [folderId], appProperties: { runaBackup: '1' } }),
+      });
+      const session = start.headers.get('location');
+      if (!session) throw new Error('Google Drive did not start the upload.');
+      const buf = Buffer.alloc(Math.min(chunk, Math.max(total, 1)));
+      let sent = 0;
+      let stuck = 0;
+      for (;;) {
+        const n = total ? readSync(fd, buf, 0, Math.min(buf.length, total - sent), sent) : 0;
+        const range = total ? `bytes ${sent}-${sent + n - 1}/${total}` : 'bytes */0';
+        let res: Response | null = null;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          res = await this.fetchFn(session, {
+            method: 'PUT',
+            headers: { Authorization: `Bearer ${await this.accessToken()}`, 'Content-Type': 'application/octet-stream', 'Content-Range': range },
+            body: new Uint8Array(buf.subarray(0, n)),
+          }).catch(() => null);
+          if (res && res.status < 500) break;
+          await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+        }
+        if (!res) throw new Error('Google Drive upload failed: no connection.');
+        if (res.status === 200 || res.status === 201) {
+          const f = (await res.json()) as { id: string; webViewLink?: string; size?: string };
+          return { id: f.id, link: f.webViewLink ?? '', size: Number(f.size ?? total) };
+        }
+        if (res.status !== 308) throw new Error(`Google Drive upload ${res.status}: ${(await res.text()).slice(0, 200)}`);
+        // 308: Drive says how much it has; carry on from there.
+        const got = /bytes=0-(\d+)/.exec(res.headers.get('range') ?? '');
+        const next = got ? Number(got[1]) + 1 : 0;
+        stuck = next > sent ? 0 : stuck + 1;
+        if (stuck > 3) throw new Error('Google Drive upload is not moving forward.');
+        sent = next;
+      }
+    } finally {
+      closeSync(fd);
     }
   }
 

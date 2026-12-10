@@ -110,7 +110,7 @@ describe('Google: calendars, mail, drive, docs, sheets, contacts', () => {
 
   it('falls back to the main calendar and the original tools for an older sign-in', () => {
     const { google } = fakeGoogle(() => undefined); // token.json without `scope`
-    expect(google.missing()).toEqual(['calendarList', 'docs', 'sheets', 'contacts']);
+    expect(google.missing()).toEqual(['calendarList', 'docs', 'sheets', 'contacts', 'backup']);
     const names = toolSpecs({ wanikani: false, google, maps: false }).map((t) => t.name);
     expect(names).toContain('tasks_complete');
     expect(names).toContain('gmail_read');

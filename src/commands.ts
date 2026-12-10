@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { backupDoneText, backupProblem, backupStatusText, runBackup } from './backup';
 import { forgetLocked, hasQpdf, learnedFormats, maskPassword, parseBirthDate, takeLocked, unlockPdf, type PdfSecrets } from './pdfunlock';
 import { findVoice, TTS_VOICES, voiceName } from './audio';
 import { join } from 'node:path';
@@ -179,6 +180,7 @@ export function helpText(): string {
     t('📌 Preferences: /prefs (e.g. /prefs add Always reply in Thai), kept across personalities and updates', '📌 สิ่งที่ให้ทำเสมอ: /prefs (เช่น /prefs add Always reply in Thai) ยังอยู่แม้เปลี่ยนบุคลิกหรืออัปเดต'),
     t('🛠️ Server: /hermes <task> hands a job to Hermes, the agent on your server (commands, Docker, code); ask me and I prepare one for you to send', '🛠️ เซิร์ฟเวอร์: /hermes <งาน> ส่งงานให้ Hermes เอเจนต์บนเซิร์ฟเวอร์ของคุณ (คำสั่ง Docker โค้ด) หรือขอฉัน แล้วฉันจะเตรียมงานให้กดส่ง'),
     t('💾 Your data: /export (food, weight, health history, memories and settings as a .zip)', '💾 ข้อมูลของคุณ: /export (อาหาร น้ำหนัก ประวัติสุขภาพ ความจำ และการตั้งค่า เป็นไฟล์ .zip)'),
+    t('☁️ /backup: an encrypted copy of everything to Google Drive now (also weekly by itself); /backup status', '☁️ /backup: สำรองทุกอย่างแบบเข้ารหัสไป Google Drive ตอนนี้ (และทุกสัปดาห์อัตโนมัติ) · /backup status'),
     t(
       '⚙️ Settings: /settings (AI model, thinking effort, voice translation), /limit (daily spending caps in USD), /stats (bill: the real Google Cloud bill), /status, /cleanup',
       '⚙️ ตั้งค่า: /settings (โมเดล AI ความพยายามในการคิด การแปลเสียง), /limit (วงเงินค่า AI ต่อวัน หน่วย USD), /stats (bill: บิล Google Cloud จริง), /status, /cleanup',
@@ -557,6 +559,15 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
       }
       case '/pdfpass':
         return pdfpassCommand(ctx, arg);
+      case '/backup': {
+        // /backup makes one now; /backup status only shows when the last one was.
+        const problem = backupProblem(cfg.backup, google);
+        const previous = store.settings().backup;
+        if (problem || /^(status|สถานะ)$/i.test(arg.trim())) return { text: backupStatusText(previous, cfg.backup, problem, cfg.timezone) };
+        const r = await runBackup({ google: google!, dataDir: cfg.dataDir, cfg: cfg.backup, previous });
+        store.updateSettings({ backup: r });
+        return { text: backupDoneText(r) };
+      }
       case '/export': {
         const exp = buildExport(store, agent.health.db, chatKey, cfg.timezone, now);
         // Also keep a copy on the NAS (data/backups), for chats that can't receive files directly.

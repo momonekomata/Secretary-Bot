@@ -93,6 +93,14 @@ export const config = {
     nudgeHour: process.env.BOT_DAILY_NUDGE_HOUR ?? '',
   },
 
+  /** Encrypted backups of the data folder to Google Drive (backup.ts). */
+  backup: {
+    password: process.env.BACKUP_PASSWORD ?? '',
+    time: process.env.BACKUP_TIME ?? '04:00',
+    everyDays: num('BACKUP_EVERY_DAYS') ?? 7,
+    keep: num('BACKUP_KEEP') ?? 8,
+  },
+
   billing: {
     /** Daily spend (USD), all AI together: a warning, and a hard cap that pauses all AI until midnight. */
     warnUsd: num('DAILY_WARNING_LIMIT_USD'),

@@ -7,6 +7,7 @@ import { Briefings } from './briefings';
 import { Channels, friendlyError, Secretary } from './channel';
 import { config } from './config';
 import { Google } from './google';
+import { backupProblem } from './backup';
 import { anthropicCreate, ClaudeProvider } from './llm/claude';
 import { GEMINI_TIMEOUT_MS, GEMINI_VOICE_TIMEOUT_MS, GeminiProvider, type GenerateContent, geminiVoiceGenerate, withTimeout } from './llm/gemini';
 import { VertexGemini, vertexSetup } from './llm/vertex';
@@ -139,6 +140,19 @@ async function status(): Promise<string> {
   lines.push(
     t(`Personality: ${persona}${s.ttsVoice ? `, voice ${s.ttsVoice}` : ''}`, `บุคลิก: ${persona}${s.ttsVoice ? `, เสียง ${s.ttsVoice}` : ''}`),
   );
+  {
+    const problem = backupProblem(config.backup, google);
+    const b = store.settings().backup;
+    lines.push(
+      problem
+        ? t(`Drive backup: — ${problem}`, `สำรองข้อมูลไป Drive: — ${problem}`)
+        : b?.ok
+          ? t(`Drive backup: ✅ last ${b.at.slice(0, 10)}`, `สำรองข้อมูลไป Drive: ✅ ล่าสุด ${b.at.slice(0, 10)}`)
+          : b
+            ? t(`Drive backup: ❌ ${b.error}`, `สำรองข้อมูลไป Drive: ❌ ${b.error}`)
+            : t('Drive backup: ✅ on, none made yet (/backup makes one now)', 'สำรองข้อมูลไป Drive: ✅ เปิดแล้ว ยังไม่เคยสำรอง (/backup เพื่อสำรองตอนนี้)'),
+    );
+  }
   lines.push(`Google Maps: ${maps ? '✅' : `— ${off} (GOOGLE_MAPS_API_KEY)`}  WaniKani: ${config.wanikaniToken ? '✅' : `— ${off}`}`);
   lines.push(
     `Hermes: ${
@@ -404,7 +418,7 @@ if (telegram) {
   }
 }
 
-const scheduler = new Scheduler(config, store, channels, briefings, console.log, japanese, agent.health, reviews);
+const scheduler = new Scheduler(config, store, channels, briefings, console.log, japanese, agent.health, reviews, google);
 scheduler.start();
 
 // Tell the owner a new version is running (e.g. after Watchtower updated the container).
