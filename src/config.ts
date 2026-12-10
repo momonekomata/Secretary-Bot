@@ -87,6 +87,9 @@ export const config = {
     cleanup: process.env.CLEANUP_TIME ?? '03:00',
     /** Evening money check: new receipts and card alerts from Gmail, and budget warnings. */
     money: process.env.MONEY_CHECK_TIME ?? '21:00',
+    /** Weekly note on patterns and routines (patterns.ts), on INSIGHTS_DAY. */
+    insights: process.env.INSIGHTS_TIME ?? '19:00',
+    insightsDay: (process.env.INSIGHTS_DAY ?? 'sun').toLowerCase(),
     /** Kanji and word of the day. */
     japanese: process.env.JAPANESE_TIME ?? '12:00',
     /** Legacy WaniKani nudge hour (0-23). */

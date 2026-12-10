@@ -15,6 +15,7 @@ import { resolveCity } from './tools';
 import { airQuality, aqiCategory } from './weather';
 import { fetchWaniKani } from './wanikani';
 import { inflight } from './inflight';
+import { weeklyInsights } from './patterns';
 import { backupDoneText, backupDue, backupProblem, runBackup } from './backup';
 import type { Google } from './google';
 import { DEFAULT_REVIEW_COUNT, MAX_REVIEW_TIMES, scheduledReview, type Reviews } from './review';
@@ -213,6 +214,13 @@ export class Scheduler {
         },
       });
     }
+    // Weekly: patterns across sleep, steps, spending and food that weren't mentioned in the last 4 weeks (none: no message).
+    jobs.push({
+      key: 'insights',
+      at: s.insights,
+      weekday: s.insightsDay,
+      run: () => this.broadcast(async (chat) => weeklyInsights(store, this.health?.db ?? null, chat, new Date(), this.cfg.timezone)),
+    });
     const jp = this.japanese;
     if (jp) jobs.push({ key: 'japanese', at: s.japanese, run: () => this.broadcast((chat) => jp.daily(chat)) });
     if (s.nudgeHour !== '' && this.cfg.wanikaniToken) {
