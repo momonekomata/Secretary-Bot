@@ -73,6 +73,7 @@ export function findSubscriptions(txns: Txn[], today: string, notSubscriptions: 
   const out: Subscription[] = [];
   for (const group of byPayee(spending)) {
     if (group.length < 2) continue;
+    if (!/[\p{L}\p{N}]/u.test(group[0].payee) || /^(unknown|n\/?a|ไม่ทราบ|ไม่ระบุ)$/i.test(group[0].payee.trim())) continue; // no payee ("?"): can't tell what it is
     if (notSubscriptions.some((n) => isNamed(group[0].payee, n))) continue; // the user said it isn't one
     if (group.some((x) => IN_GAME.test(`${x.payee} ${x.note ?? ''}`))) continue; // gems, coins, top-ups in a game
     for (const run of byAmount(group, 0.1)) {

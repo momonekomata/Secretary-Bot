@@ -17,7 +17,7 @@ import { accountLine, accountsLine, accountStatuses, cleanAccountName, findAccou
 import { cleanSubscription, dismissSubscription, monthSummary, nextCharge, setSubscription, subscriptionsText } from './insights';
 import { allFindings, insightsText } from './patterns';
 import { anchorFromStatement, checkStatement, saveCardStatement, type StatementInput } from './statements';
-import { budgetAlerts, cardInfoFor, cardPaymentCheck, cardStatus, statementDates, cleanCardInfo, cleanPayeeLimit, payeeSpent, periodOf, setPayeeLimit, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, newBatch, sumNumbers, report, scanEmail, scanSummary, txnLine } from './money';
+import { budgetAlerts, cardInfoFor, cardInfos, cardPaymentCheck, cardStatus, statementDates, cleanCardInfo, cleanPayeeLimit, payeeSpent, periodOf, setPayeeLimit, setCardInfo, CATEGORY_KEYS, findCategory, findMethod, flowOf, logTxn, methodOf, newBatch, sumNumbers, report, scanEmail, scanSummary, txnLine } from './money';
 import { fetchNews, formatNews } from './news';
 import type { City, Store, Txn } from './store';
 import { fx as defaultFx, type Fx } from './fx';
@@ -1264,7 +1264,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
           if (r.duplicate) continue;
           logged.push(r.txn);
           if (r.txn.category === 'loan') lines.push(loanPaymentNote(ctx.store, ctx.chatKey, r.txn, localDay(now, tz)));
-          if (r.txn.category === 'card_payment') lines.push(cardPaymentCheck(ctx.store.money(ctx.chatKey), r.txn, ctx.store.budget(ctx.chatKey).cards));
+          if (r.txn.category === 'card_payment') lines.push(cardPaymentCheck(ctx.store.money(ctx.chatKey), r.txn, cardInfos(ctx.store.budget(ctx.chatKey))));
           else if (flowOf(r.txn.category) === 'out' && !r.txn.currency && !methodOf(r.txn)) unknown.push(r.txn.id);
         }
         if (unknown.length) lines.push(`How ${unknown.map((id) => `#${id}`).join(', ')} was paid is unknown: ask the user in one short question (credit card, transfer/QR, e-wallet or cash; which card) and set it with money_edit.`);
@@ -1309,7 +1309,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         if (t.category === 'loan' && (patch.loan || patch.interest)) return ok(`Updated ${txnLine(t)}\n${loanPaymentNote(ctx.store, ctx.chatKey, t, localDay(now, tz))}`);
         if (t.category === 'card_payment') {
           if (t.method) ctx.store.updateMoney(ctx.chatKey, t.id, { method: undefined });
-          return ok(`Updated ${txnLine(t)}\n${cardPaymentCheck(ctx.store.money(ctx.chatKey), t, ctx.store.budget(ctx.chatKey).cards)}`);
+          return ok(`Updated ${txnLine(t)}\n${cardPaymentCheck(ctx.store.money(ctx.chatKey), t, cardInfos(ctx.store.budget(ctx.chatKey)))}`);
         }
         return ok(`Updated ${txnLine(t)}`);
       }

@@ -10,7 +10,7 @@ import { lang, t } from './i18n';
 import { dueLessons, quizPrompt } from './lessons';
 import { cleanLoan, findLoan, loanStatus, setLoan } from './loans';
 import { allSubscriptions, cleanSubscription, dismissSubscription, monthSummary, setSubscription } from './insights';
-import { byMethod, cardBalances, cardEntries, cardOf, cleanCardInfo, cleanPayeeLimit, payeeSpent, setCardInfo, setPayeeLimit, CATEGORY_KEYS, findMethod, flowOf, labelOf, methodLabel, methodOf, PAY_METHOD_KEYS, periodOf, totals as moneyTotals } from './money';
+import { byMethod, cardBalances, cardInfos, cardEntries, cardOf, cleanCardInfo, cleanPayeeLimit, payeeSpent, setCardInfo, setPayeeLimit, CATEGORY_KEYS, findMethod, flowOf, labelOf, methodLabel, methodOf, PAY_METHOD_KEYS, periodOf, totals as moneyTotals } from './money';
 import type { Pictures } from './pictures';
 import { DEFAULT_NAG_MINUTES, DEFAULT_STOP_AT, isDoneOn, markDone } from './reminders';
 import type { Store } from './store';
@@ -595,7 +595,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
               accounts: back === 0 ? accountStatuses(store, user.chatKey).map((s) => ({ name: s.account.name, balance: s.balance, told: s.told, toldAt: s.toldAt, moves: s.moves })) : [],
               payees: (budget.payees ?? []).map((x) => ({ name: x.name, words: x.words, limit: x.limit, spent: Math.round(payeeSpent(inPeriod, x)) })),
               subscriptions: back === 0 ? allSubscriptions(store, user.chatKey, today) : [],
-              cards: back === 0 ? cardBalances(all, budget.cards, localClock(at, tz).day).map((c) => ({ ...c, spent: Math.round(c.spent), entries: cardEntries(all, c) })) : [],
+              cards: back === 0 ? cardBalances(all, cardInfos(budget), localClock(at, tz).day).map((c) => ({ ...c, spent: Math.round(c.spent), entries: cardEntries(all, c) })) : [],
               daily,
               txns: inPeriod
                 .filter((x) => !cat || x.category === cat)

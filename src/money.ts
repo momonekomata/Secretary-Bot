@@ -1,7 +1,7 @@
 import type { Google } from './google';
 import type { Budget, Store, Txn } from './store';
 import { lang, t } from './i18n';
-import { loanLine, loanStatus } from './loans';
+import { loanLine, loanStatus, sameLoan } from './loans';
 import { accountsLine, anchorFromTxn } from './accounts';
 import { localClock, zonedTime } from './time';
 
@@ -198,7 +198,22 @@ export function byMethod(txns: Txn[]): { method: PayMethod | null; spent: number
 // --- credit card statements and due dates ---
 
 /** A card's statement day and payment due day (days of the month), set by the user. */
-export type CardInfo = NonNullable<Budget['cards']>[number];
+export type CardInfo = NonNullable<Budget['cards']>[number] & {
+  /** A revolving credit line saved under the same name (loan_set, revolving): payments logged to it pay this card's bill. */
+  line?: string;
+};
+
+/**
+ * The saved cards, each with its revolving credit line when one is saved under the same name (a "ttb Flash" kept as a
+ * card for its statements and as a loan for its payoff plan): one payment, logged either way, counts for both.
+ */
+export function cardInfos(budget: Budget): CardInfo[] {
+  const lines = (budget.loans ?? []).filter((l) => l.revolving);
+  return (budget.cards ?? []).map((c) => {
+    const line = lines.find((l) => sameLoan(c.name, l.name));
+    return line ? { ...c, line: line.name } : c;
+  });
+}
 export const DEFAULT_REMIND_DAYS = 3;
 
 const dayParts = (day: string) => day.split('-').map(Number) as [number, number, number];
@@ -272,7 +287,8 @@ export function cardSpend(txns: Txn[], card: string, keep: (x: Txn) => boolean):
   });
 }
 export const net = (txns: Txn[]) => Math.round(txns.reduce((n, x) => n + (x.category === 'refund' ? -x.amount : x.amount), 0) * 100) / 100;
-const paymentsFor = (txns: Txn[], card: string) => txns.filter((x) => isCardPayment(x) && x.card && sameCard(x.card, card));
+const paymentsFor = (txns: Txn[], card: string, line?: string) =>
+  txns.filter((x) => (isCardPayment(x) && x.card && sameCard(x.card, card)) || (!!line && x.category === 'loan' && !x.currency && !!x.loan && sameLoan(x.loan, line)));
 
 /** The latest statement of a card with its dates set, as of `today`. */
 export function cardBill(txns: Txn[], info: CardInfo, today: string): CardBill {
@@ -282,7 +298,7 @@ export function cardBill(txns: Txn[], info: CardInfo, today: string): CardBill {
   if (st) Object.assign(s, { closed: st.closed, due: st.due });
   const on = cardSpend(txns, info.name, (x) => x.day >= s.opened && x.day <= s.closed);
   const next = cardSpend(txns, info.name, (x) => x.day > s.closed);
-  const paid = paymentsFor(txns, info.name).filter((x) => x.day > s.closed);
+  const paid = paymentsFor(txns, info.name, info.line).filter((x) => x.day > s.closed);
   return { ...s, amount: net(on), count: on.length, paid: net(paid), next: net(next), nextCount: next.length, ...(st ? { stated: { total: st.total, ...(st.minimum ? { minimum: st.minimum } : {}) } } : {}) };
 }
 
@@ -301,7 +317,7 @@ export function cardBalances(txns: Txn[], infos: CardInfo[] = [], today?: string
   for (const found of names) {
     const info = cardInfoFor(infos, found);
     const name = info?.name ?? found;
-    const paid = paymentsFor(txns, name).sort((a, b) => b.ts.localeCompare(a.ts))[0];
+    const paid = paymentsFor(txns, name, info?.line).sort((a, b) => b.ts.localeCompare(a.ts))[0];
     const since = cardSpend(txns, name, (x) => !paid || x.ts > paid.ts);
     if (!since.length && !info) continue;
     out.push({
@@ -350,10 +366,10 @@ export function cardEntries(txns: Txn[], c: CardBalance): { key: 'statement' | '
     return [
       { key: 'statement', items: list(cardSpend(txns, c.name, (x) => x.day >= b.opened && x.day <= b.closed)) },
       { key: 'next', items: list(cardSpend(txns, c.name, (x) => x.day > b.closed)) },
-      { key: 'payments', items: list(paymentsFor(txns, c.name).filter((x) => x.day > b.closed)) },
+      { key: 'payments', items: list(paymentsFor(txns, c.name, c.info?.line).filter((x) => x.day > b.closed)) },
     ];
   }
-  const paid = c.lastPayment ? paymentsFor(txns, c.name).sort((a, b) => b.ts.localeCompare(a.ts))[0] : undefined;
+  const paid = c.lastPayment ? paymentsFor(txns, c.name, c.info?.line).sort((a, b) => b.ts.localeCompare(a.ts))[0] : undefined;
   return [{ key: 'since', items: list(cardSpend(txns, c.name, (x) => !paid || x.ts > paid.ts)) }];
 }
 
@@ -369,7 +385,7 @@ export function cardPaymentCheck(txns: Txn[], payment: Txn, infos: CardInfo[] = 
   if (info) {
     const s = statementDates(info, payment.day);
     const on = cardSpend(txns, info.name, (x) => x.day >= s.opened && x.day <= s.closed);
-    const earlier = paymentsFor(txns, info.name).filter((x) => x.id !== payment.id && x.day > s.closed && x.ts < payment.ts);
+    const earlier = paymentsFor(txns, info.name, info.line).filter((x) => x.id !== payment.id && x.day > s.closed && x.ts < payment.ts);
     const paid = Math.round((payment.amount + net(earlier)) * 100) / 100;
     const logged = net(on);
     const head = `${info.name} statement ${s.opened} to ${s.closed} (due ${s.due}): purchases logged ${baht(logged)} (${on.length}). Paid ${baht(paid)}${earlier.length ? ` including ${baht(net(earlier))} paid earlier` : ''}.`;
@@ -438,14 +454,14 @@ export function billLine(c: CardBalance, today: string): string {
  */
 export function cardStatus(store: Store, chatKey: string, today: string, card = ''): string {
   const txns = store.money(chatKey);
-  const infos = store.budget(chatKey).cards ?? [];
+  const infos = cardInfos(store.budget(chatKey));
   const cards = cardBalances(txns, infos, today).filter((c) => !card || sameCard(c.name, card) || c.name.toLowerCase().includes(card.toLowerCase()));
   if (!cards.length) return card ? `No card matching "${card}" is in the log or has dates saved. Cards known: ${cardBalances(txns, infos, today).map((c) => c.name).join(', ') || 'none'}.` : 'No credit card is in the log yet.';
   const r = (n: number) => Math.round(n * 100) / 100;
   const out: string[] = [];
   for (const c of cards) {
     const lines = [`${c.name}:`];
-    const payments = paymentsFor(txns, c.name).sort((a, b) => b.ts.localeCompare(a.ts));
+    const payments = paymentsFor(txns, c.name, c.info?.line).sort((a, b) => b.ts.localeCompare(a.ts));
     if (c.info) {
       lines.push(`  Statement closes on day ${c.info.statementDay}, due on day ${c.info.dueDay}.`);
       const latest = cardBill(txns, c.info, today);
@@ -478,7 +494,7 @@ export function cardStatus(store: Store, chatKey: string, today: string, card = 
  * logged (and for up to a week after the due date). Only statements with purchases logged on them.
  */
 export function cardDueReminders(store: Store, chatKey: string, now: Date, timeZone: string): string[] {
-  const infos = store.budget(chatKey).cards ?? [];
+  const infos = cardInfos(store.budget(chatKey));
   if (!infos.length) return [];
   const today = localClock(now, timeZone).day;
   const out: string[] = [];
@@ -488,11 +504,21 @@ export function cardDueReminders(store: Store, chatKey: string, now: Date, timeZ
     if (owed < 1 || (!b.stated && b.amount <= 0)) continue;
     const left = daysBetween(today, b.due);
     if (left > (info.remindDays ?? DEFAULT_REMIND_DAYS) || left < -7) continue;
-    const when = left > 0 ? t(`is due in ${left} day(s), on ${shortDay(b.due)}`, `จะครบกำหนดในอีก ${left} วัน (${shortDay(b.due)})`) : left === 0 ? t('is due today', 'ครบกำหนดวันนี้') : t(`was due on ${shortDay(b.due)}: no payment logged yet`, `เลยกำหนดเมื่อ ${shortDay(b.due)} แล้ว ยังไม่มีการจ่ายที่บันทึกไว้`);
+    // Past the due date with at least the minimum paid, the rest just carries on to the next bill (with interest).
+    const minimumPaid = !!b.stated?.minimum && b.stated.minimum < b.stated.total && b.paid >= b.stated.minimum - 0.5;
+    if (left < 0 && minimumPaid) continue;
+    const when =
+      left > 0
+        ? t(`is due in ${left} day(s), on ${shortDay(b.due)}`, `จะครบกำหนดในอีก ${left} วัน (${shortDay(b.due)})`)
+        : left === 0
+          ? t('is due today', 'ครบกำหนดวันนี้')
+          : b.paid > 0
+            ? t(`was due on ${shortDay(b.due)} and is only partly paid`, `เลยกำหนดเมื่อ ${shortDay(b.due)} แล้ว และยังจ่ายไม่ครบ`)
+            : t(`was due on ${shortDay(b.due)}: no payment logged yet`, `เลยกำหนดเมื่อ ${shortDay(b.due)} แล้ว ยังไม่มีการจ่ายที่บันทึกไว้`);
     const what = b.stated
       ? t(
-          `The statement to ${shortDay(b.closed)} asks for ${baht(b.stated.total)}${b.stated.minimum ? ` (minimum ${baht(b.stated.minimum)})` : ''}${b.paid > 0 ? `; ${baht(b.paid)} paid so far, ${baht(owed)} left` : ''}.`,
-          `ใบแจ้งยอดรอบตัดถึง ${shortDay(b.closed)} เรียกเก็บ ${baht(b.stated.total)}${b.stated.minimum ? ` (ขั้นต่ำ ${baht(b.stated.minimum)})` : ''}${b.paid > 0 ? ` · จ่ายแล้ว ${baht(b.paid)} เหลือ ${baht(owed)}` : ''}`,
+          `The statement to ${shortDay(b.closed)} asks for ${baht(b.stated.total)}${b.stated.minimum ? ` (minimum ${baht(b.stated.minimum)})` : ''}${b.paid > 0 ? `; ${baht(b.paid)} paid so far, ${baht(owed)} left${minimumPaid ? ' (the minimum is paid)' : ''}` : ''}.`,
+          `ใบแจ้งยอดรอบตัดถึง ${shortDay(b.closed)} เรียกเก็บ ${baht(b.stated.total)}${b.stated.minimum ? ` (ขั้นต่ำ ${baht(b.stated.minimum)})` : ''}${b.paid > 0 ? ` · จ่ายแล้ว ${baht(b.paid)} เหลือ ${baht(owed)}${minimumPaid ? ' (จ่ายขั้นต่ำแล้ว)' : ''}` : ''}`,
         )
       : t(`Purchases logged on the statement to ${shortDay(b.closed)}: ${baht(b.amount)} (${b.count}).`, `รายการในรอบตัดถึง ${shortDay(b.closed)}: ${baht(b.amount)} (${b.count} รายการ)`);
     out.push(
@@ -859,7 +885,7 @@ export function report(
   }
   for (const [cat, limit] of Object.entries(budget.categories ?? {})) if (!sum.byCategory[cat] && !filtered) lines.push(`• ${labelOf(cat)} ฿0 / ${baht(limit)}`);
   if (!filtered) lines.push(...payeeLines(txns, budget.payees));
-  if (!filtered) lines.push(...methodLines(txns, current ? store.money(chatKey) : [], budget.cards, today));
+  if (!filtered) lines.push(...methodLines(txns, current ? store.money(chatKey) : [], cardInfos(budget), today));
   if (!filtered && current) for (const l of budget.loans ?? []) lines.push(loanLine(loanStatus(store.money(chatKey), l, today), today));
   const inAccounts = !filtered && current ? accountsLine(store, chatKey) : null;
   if (inAccounts) lines.push(inAccounts);
