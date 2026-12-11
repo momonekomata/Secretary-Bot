@@ -29,7 +29,7 @@ import { FILE_ASK, UserFacingError } from './documents';
 import { foodLine } from './fooddb';
 import { cleanLoan, findLoan, loanLine, loanStatus, setLoan } from './loans';
 import { NO_VERTEX, cleanTable } from './cloudbill';
-import { baht, billLine, budgetAlerts, cardBalances, cleanCardInfo, cleanPayeeLimit, payeeLines, payeeSpent, periodOf, setCardInfo, setPayeeLimit, CATEGORY_KEYS, findCategory, findMethod, report, scanEmail, scanSummary, txnLine } from './money';
+import { baht, billLine, budgetAlerts, cardBalances, cardInfos, cleanCardInfo, cleanPayeeLimit, payeeLines, payeeSpent, periodOf, setCardInfo, setPayeeLimit, CATEGORY_KEYS, findCategory, findMethod, report, scanEmail, scanSummary, txnLine } from './money';
 import { cleanSubscription, dismissedText, dismissSubscription, monthSummary, nextCharge, setSubscription, subscriptionsText } from './insights';
 import { allFindings, insightsText } from './patterns';
 import { Commute, updateCommute } from './commute';
@@ -855,7 +855,7 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
         }
         if (word === 'cards') {
           const today = localDay(now, tz);
-          const cards = cardBalances(store.money(chatKey), store.budget(chatKey).cards, today);
+          const cards = cardBalances(store.money(chatKey), cardInfos(store.budget(chatKey)), today);
           if (!cards.length) return view(t('💳 No credit card purchases logged since the last bill payments.', '💳 ไม่มีรายการบัตรเครดิตตั้งแต่จ่ายบิลครั้งล่าสุด'));
           return view(
             [

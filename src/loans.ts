@@ -42,7 +42,14 @@ export function sameLoan(a: string, b: string): boolean {
 export const findLoan = (loans: Loan[] | undefined, name: string): Loan | undefined =>
   loans?.find((l) => norm(l.name) === norm(name)) ?? loans?.find((l) => sameLoan(l.name, name));
 
-const paymentsFor = (txns: Txn[], loan: Loan) => txns.filter((x) => x.category === 'loan' && !x.currency && x.loan && sameLoan(x.loan, loan.name));
+const paymentsFor = (txns: Txn[], loan: Loan) =>
+  txns.filter(
+    (x) =>
+      !x.currency &&
+      ((x.category === 'loan' && x.loan && sameLoan(x.loan, loan.name)) ||
+        // A revolving line also saved as a card: paying that card's bill pays the line.
+        (!!loan.revolving && x.category === 'card_payment' && !!x.card && sameLoan(x.card, loan.name))),
+  );
 
 /** The due date a day is about: this month's, until 10 days after it; then next month's. */
 export function currentDue(loan: Pick<Loan, 'dueDay'>, today: string): string {
@@ -236,8 +243,11 @@ export function loanLine(s: LoanStatus, today: string): string {
 export function loanDueReminders(store: Store, chatKey: string, now: Date, timeZone: string): string[] {
   const today = localClock(now, timeZone).day;
   const out: string[] = [];
+  const cards = store.budget(chatKey).cards ?? [];
   for (const s of loanStatuses(store, chatKey, today)) {
     if (s.done || s.paid > 0) continue;
+    // A revolving line that is also a saved card: the card's bill reminder covers it (one payment, one reminder).
+    if (s.loan.revolving && cards.some((c) => sameLoan(c.name, s.loan.name))) continue;
     const days = daysBetween(today, s.due);
     if (days > (s.loan.remindDays ?? DEFAULT_LOAN_REMIND_DAYS) || days < -OVERDUE_DAYS) continue;
     const when =

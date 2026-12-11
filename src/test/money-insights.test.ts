@@ -3,7 +3,8 @@ import { Agent } from '../agent';
 import { Briefings } from '../briefings';
 import { runCommand } from '../commands';
 import { findSubscriptions, monthEndSummary, monthSummary, newSubscriptionNotes, subscriptionReminders, subscriptionsText } from '../insights';
-import { budgetAlerts, cardBalances, cardDueReminders, cardEntries, report } from '../money';
+import { budgetAlerts, cardBalances, cardDueReminders, cardEntries, cardInfos, report } from '../money';
+import { loanDueReminders, loanStatus } from '../loans';
 import { Store } from '../store';
 import { runTool } from '../tools';
 import { Fx } from '../fx';
@@ -161,6 +162,48 @@ describe('purchases that only look like subscriptions', () => {
     // Saving it as a subscription after all undoes the "not one".
     await tool('subscription_set', { name: 'Made-up Arcade', amount: 250, cadence: 'monthly', next_date: '2026-12-12' });
     expect(store.budget(chat).notSubscriptions).toEqual(['Made-up Club']);
+  });
+});
+
+describe('bills after the due date, and a credit line kept as both a card and a loan', () => {
+  // NOW is 2026-11-07; these bills were due on 2026-11-05.
+  const bill = { total: 9000, due_date: '2026-11-05', statement_date: '2026-10-20' };
+
+  it('a partly paid bill says so, not "no payment logged"; with the minimum paid, no overdue warning', async () => {
+    const { tool, log, store } = setup();
+    await tool('card_bill_set', { card: 'Example Gold x1111', ...bill, minimum: 9000 });
+    await tool('card_bill_set', { card: 'Example Cash x2222', ...bill, minimum: 900 });
+    await log({ date: '2026-11-01', amount: 5000, category: 'card_payment', payee: 'Example Bank', card: 'Example Gold x1111', paid_with: 'bank' });
+    await log({ date: '2026-11-01', amount: 1000, category: 'card_payment', payee: 'Example Bank', card: 'Example Cash x2222', paid_with: 'bank' });
+    const r = cardDueReminders(store, chat, NOW, TZ);
+    expect(r).toHaveLength(1);
+    expect(r[0]).toContain('The Example Gold x1111 bill was due on 5 Nov and is only partly paid.');
+    expect(r[0]).toContain('฿5,000 paid so far, ฿4,000 left');
+    expect(r[0]).not.toContain('no payment logged');
+  });
+
+  it('one payment, logged to either, counts for both, and only the card reminds', async () => {
+    const { tool, log, store } = setup();
+    await tool('card_bill_set', { card: 'Example Flash x3333', ...bill, minimum: 900 });
+    await tool('loan_set', { name: 'Example Flash', lender: '', payment: 2000, due_day: 5, balance: 9000, end: '', remind_days_before: -1, remove: false, revolving: 'yes', rate: 25 });
+    expect(cardInfos(store.budget(chat)).find((c) => c.name === 'Example Flash x3333')?.line).toBe('Example Flash');
+    // Nothing paid: the card's bill warns, the loan stays quiet (no second warning for the same payment).
+    expect(cardDueReminders(store, chat, NOW, TZ)).toHaveLength(1);
+    expect(loanDueReminders(store, chat, NOW, TZ)).toEqual([]);
+    // Paid as the loan: the card bill sees it.
+    await log({ date: '2026-11-04', amount: 2000, category: 'loan', loan: 'Example Flash', payee: 'Example Bank', paid_with: 'bank' });
+    const card = cardBalances(store.money(chat), cardInfos(store.budget(chat)), '2026-11-07').find((c) => c.name === 'Example Flash x3333')!;
+    expect(card.bill?.paid).toBe(2000);
+    expect(cardDueReminders(store, chat, NOW, TZ)).toEqual([]); // the minimum is paid
+    // Paid as the card bill: the loan sees it.
+    await log({ date: '2026-11-05', amount: 500, category: 'card_payment', card: 'Example Flash x3333', payee: 'Example Bank', paid_with: 'bank' });
+    expect(loanStatus(store.money(chat), store.budget(chat).loans![0], '2026-11-07').paid).toBe(2500);
+  });
+
+  it('a charge with no payee is never taken for a subscription', async () => {
+    const { store, log } = setup();
+    for (const d of ['2026-09-11', '2026-10-11']) await log({ date: d, amount: 149, category: 'other', payee: '?' });
+    expect(findSubscriptions(store.money(chat), '2026-11-07')).toEqual([]);
   });
 });
 
