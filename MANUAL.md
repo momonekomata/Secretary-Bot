@@ -433,8 +433,9 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
   `/budget card KTC x1234 statement 5 due 25`, or tap 🗓️ under the card in the app. Then:
   - **Bill reminders** come with the evening money check, from 3 days before the due date (`remind 5` for 5 days),
     with the amount logged on that statement. Once Runa has read the bank's statement, they use what the bank asks for,
-    with the minimum, and count part payments ("฿1,000 paid so far, ฿1,200 left"). They stop once a payment for the card is logged, and turn into an overdue
-    warning for up to a week after the due date. Statements with nothing logged on them don't remind.
+    with the minimum, and count part payments ("฿1,000 paid so far, ฿1,200 left"). Without a bank statement, Runa
+    estimates what's left from logged purchases minus refunds and payments. Reminders stop when the balance is covered.
+    Overdue warnings last up to a week and stop when the bank's minimum is paid.
   - **Bill checks** compare a payment with the purchases on the statement it pays (purchases up to and including the
     statement day). Purchases made after the statement closed go on the next one, so they no longer show as a mismatch.
   - `/budget`, `/budget cards` and the app show each card's latest statement (amount, due date, paid or not) and what's
@@ -469,9 +470,9 @@ Thai words work in commands too, e.g. `/budget set อาหาร 6000`.
   if your payment doesn't even cover the interest, and answers "what if I pay ฿5,000 a month?" or "how much to finish in
   a year?". Update the amount owed from your statement now and then: the bank's own figures differ a little.
   - **Also saved as a card** (same name, e.g. the loan "Flash" and the card "Flash x1234", for its statements): a
-    payment logged either way, as the loan or as the card bill, counts for both. Only the card's bill reminder comes,
-    not a second one for the loan. Once the statement's minimum is paid, there's no overdue warning; the rest carries on
-    to the next bill.
+    payment logged either way counts for both. If several cards share a name, include the last four digits in the
+    loan name to identify the right one. When the card has a bill reminder, it covers the loan too. Otherwise the
+    loan's own reminder still applies.
 - **Interest rate on any loan:** give it (% a year) and the payoff projection includes interest.
 
 ### 9.3c Account balances

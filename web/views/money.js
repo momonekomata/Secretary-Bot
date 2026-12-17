@@ -35,6 +35,10 @@ const daysUntil = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date
 function billStatus(c, today) {
   const b = c.bill;
   const left = daysUntil(today, b.due);
+  if (b.paid > 0 && b.remaining > 0) {
+    const remaining = '฿' + num(b.remaining, { maximumFractionDigits: 2 });
+    return `<span class="status">${esc(T(b.stated ? 'billRemaining' : 'billEstimated', { n: remaining, d: short(b.due) }))}</span>`;
+  }
   if (b.paid > 0) return `<span class="status" style="color:var(--good-text)">✓ ${esc(T('billPaid', { n: baht(b.paid) }))}</span>`;
   // What the bank asks for when its statement or bill was read; otherwise what's logged on the card.
   if ((b.stated ? b.stated.total : b.amount) <= 0) return `<span class="muted small">${esc(T('billDue', { d: short(b.due) }))}</span>`;

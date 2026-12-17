@@ -187,6 +187,8 @@ const STRINGS = {
   statementToStated: ["Statement to {d}: {n} on the bank's statement ({c} logged)", 'รอบตัดถึง {d}: ยอดตามใบแจ้งยอด {n} (บันทึกไว้ {c} รายการ)'],
   nextStatement: ['Next statement so far: {n} ({c})', 'รอบถัดไปตอนนี้: {n} ({c} รายการ)'],
   billPaid: ['Paid {n}', 'จ่ายแล้ว {n}'],
+  billRemaining: ['{n} left · Due {d}', 'เหลือ {n} · ครบกำหนด {d}'],
+  billEstimated: ['Estimated {n} left · Due {d}', 'คาดว่าเหลือ {n} · ครบกำหนด {d}'],
   billDue: ['Due {d}', 'ครบกำหนด {d}'],
   billSoon: ['Due in {n} day(s), {d}', 'อีก {n} วันครบกำหนด ({d})'],
   billToday: ['Due today', 'ครบกำหนดวันนี้'],

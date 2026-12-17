@@ -3,7 +3,8 @@
 // remind until the payment is logged, and optionally the amount still owed, which each payment lowers (by its
 // principal when the interest part is known).
 import { lang, t } from './i18n';
-import type { Store, Txn } from './store';
+import type { Budget, Store, Txn } from './store';
+import { cardInfoFor, cardInfos, dueCardBills } from './money';
 import { localClock } from './time';
 
 export type Loan = NonNullable<import('./store').Budget['loans']>[number];
@@ -32,24 +33,27 @@ export const shortDay = (day: string) => {
   return `${d} ${(lang() === 'th' ? MONTHS_TH : MONTHS)[m - 1]}`;
 };
 
-const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
-/** Whether a payment's loan name means this loan: the same words, or one inside the other ("car" and "KBank car loan"). */
+// Keep combining marks (including Thai vowels and tone marks) when normalizing names.
+const norm = (s: string) => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
+/** Allow "car" for "Car loan", but never infer an account from an issuer or arbitrary substring. */
 export function sameLoan(a: string, b: string): boolean {
-  const x = norm(a);
-  const y = norm(b);
-  return !!x && !!y && (x === y || x.includes(y) || y.includes(x));
+  const key = (s: string) => norm(s.trim().replace(/\s+loan$/i, ''));
+  return !!key(a) && key(a) === key(b);
 }
-export const findLoan = (loans: Loan[] | undefined, name: string): Loan | undefined =>
-  loans?.find((l) => norm(l.name) === norm(name)) ?? loans?.find((l) => sameLoan(l.name, name));
+export function findLoan(loans: Loan[] = [], name: string): Loan | undefined {
+  const exact = loans.filter((l) => norm(l.name) === norm(name));
+  const matches = exact.length ? exact : loans.filter((l) => sameLoan(l.name, name));
+  return matches.length === 1 ? matches[0] : undefined;
+}
 
-const paymentsFor = (txns: Txn[], loan: Loan) =>
-  txns.filter(
-    (x) =>
-      !x.currency &&
-      ((x.category === 'loan' && x.loan && sameLoan(x.loan, loan.name)) ||
-        // A revolving line also saved as a card: paying that card's bill pays the line.
-        (!!loan.revolving && x.category === 'card_payment' && !!x.card && sameLoan(x.card, loan.name))),
-  );
+function paymentsFor(txns: Txn[], loan: Loan, budget: Budget) {
+  const cards = loan.revolving ? cardInfos(budget) : [];
+  return txns.filter((x) => {
+    if (x.currency) return false;
+    if (x.category === 'loan' && x.loan) return findLoan(budget.loans, x.loan)?.name === loan.name;
+    return x.category === 'card_payment' && !!x.card && cardInfoFor(cards, x.card)?.line === loan.name;
+  });
+}
 
 /** The due date a day is about: this month's, until 10 days after it; then next month's. */
 export function currentDue(loan: Pick<Loan, 'dueDay'>, today: string): string {
@@ -152,9 +156,9 @@ export const monthYear = (day: string) => {
   return lang() === 'th' ? `${MONTHS_TH[m - 1]} ${y + 543}` : `${MONTHS[m - 1]} ${y}`;
 };
 
-export function loanStatus(txns: Txn[], loan: Loan, today: string): LoanStatus {
+export function loanStatus(txns: Txn[], loan: Loan, today: string, budget: Budget): LoanStatus {
   const due = currentDue(loan, today);
-  const pays = paymentsFor(txns, loan);
+  const pays = paymentsFor(txns, loan, budget);
   const paid = pays.filter((x) => x.day >= addDays(due, -EARLY_DAYS) && x.day <= addDays(due, LATE_DAYS)).reduce((n, x) => n + x.amount, 0);
   const since = loan.balanceAt ? pays.filter((x) => x.ts > loan.balanceAt!) : [];
   const principal = since.reduce((n, x) => n + x.amount - Math.min(x.interest ?? 0, x.amount), 0);
@@ -206,7 +210,8 @@ export function planText(p: PayoffPlan): string {
 }
 
 export function loanStatuses(store: Store, chatKey: string, today: string): LoanStatus[] {
-  return (store.budget(chatKey).loans ?? []).map((l) => loanStatus(store.money(chatKey), l, today));
+  const budget = store.budget(chatKey);
+  return (budget.loans ?? []).map((l) => loanStatus(store.money(chatKey), l, today, budget));
 }
 
 /** One line per loan for reports: this month's instalment and what's left. */
@@ -243,11 +248,10 @@ export function loanLine(s: LoanStatus, today: string): string {
 export function loanDueReminders(store: Store, chatKey: string, now: Date, timeZone: string): string[] {
   const today = localClock(now, timeZone).day;
   const out: string[] = [];
-  const cards = store.budget(chatKey).cards ?? [];
+  const covered = new Set(dueCardBills(store, chatKey, today).map(({ info }) => info.line));
   for (const s of loanStatuses(store, chatKey, today)) {
     if (s.done || s.paid > 0) continue;
-    // A revolving line that is also a saved card: the card's bill reminder covers it (one payment, one reminder).
-    if (s.loan.revolving && cards.some((c) => sameLoan(c.name, s.loan.name))) continue;
+    if (s.loan.revolving && covered.has(s.loan.name)) continue;
     const days = daysBetween(today, s.due);
     if (days > (s.loan.remindDays ?? DEFAULT_LOAN_REMIND_DAYS) || days < -OVERDUE_DAYS) continue;
     const when =
@@ -276,7 +280,7 @@ export function loanPaymentNote(store: Store, chatKey: string, payment: Txn, tod
   }
   const loan = findLoan(loans, payment.loan);
   if (!loan) return `"${payment.loan}" isn't a saved loan. Saved: ${loans.map((l) => l.name).join(', ') || 'none'}. Offer to save it with loan_set, or fix the name with money_edit.`;
-  const s = loanStatus(store.money(chatKey), loan, today);
+  const s = loanStatus(store.money(chatKey), loan, today, store.budget(chatKey));
   return `${loan.name}: ${loanLine(s, today).replace(/^🏛️ [^:]+: /, '')}.${payment.interest ? ` Of this payment, ${baht(payment.interest)} was interest.` : ' If the statement or slip shows the interest part, set it with money_edit (interest) so only the principal comes off the balance.'}`;
 }
 
@@ -324,7 +328,9 @@ export function cleanLoan(
 
 /** Saves a loan (replacing the one with the same name), or with null forgets it. */
 export function setLoan(store: Store, chatKey: string, name: string, loan: Loan | null) {
-  const rest = (store.budget(chatKey).loans ?? []).filter((l) => norm(l.name) !== norm(findLoan(store.budget(chatKey).loans, name)?.name ?? name));
+  const loans = store.budget(chatKey).loans ?? [];
+  const old = findLoan(loans, name);
+  const rest = loans.filter((l) => l !== old);
   store.updateBudget(chatKey, { loans: loan ? [...rest, loan] : rest.length ? rest : undefined });
 }
 
@@ -333,7 +339,7 @@ export function setLoan(store: Store, chatKey: string, name: string, loan: Loan 
  * pays it off in 12 and 24 months, and the interest each way.
  */
 export function loanPlanText(store: Store, chatKey: string, loan: Loan, today: string, payment?: number): string {
-  const s = loanStatus(store.money(chatKey), loan, today);
+  const s = loanStatus(store.money(chatKey), loan, today, store.budget(chatKey));
   if (s.owed === null) return `${loan.name}: what is owed isn't saved. Ask the user and save it with loan_set (balance).`;
   if (loan.rate === undefined) return `${loan.name}: the interest rate isn't saved. Ask the user (% a year) and save it with loan_set (rate).`;
   if (s.owed <= 0) return `${loan.name} is paid off.`;

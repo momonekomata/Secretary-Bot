@@ -135,6 +135,10 @@ describe('Health Connect export', () => {
     expect(db.get(D2)!.sleep?.asleepMin).toBe(420);
 
     const text = formatHealthConnectReport(report, db.size);
+    expect(db.imports()[0].file).toBe('Health Connect.zip');
+    for (const file of ['C:\\Users\\private\\Health Connect.zip', '/home/private/Health Connect.zip']) {
+      expect(formatHealthConnectReport({ ...report, file }, db.size)).toBe(text);
+    }
     expect(text).toContain('📲 Health Connect: 2 days (2026-03-10 to 2026-03-11) read from Health Connect.zip.');
     expect(text).toContain('• workouts: 2 days');
     expect(text).toContain('History now covers 2 days.');

@@ -4,7 +4,7 @@ import { Briefings } from '../briefings';
 import { runCommand } from '../commands';
 import { findSubscriptions, monthEndSummary, monthSummary, newSubscriptionNotes, subscriptionReminders, subscriptionsText } from '../insights';
 import { budgetAlerts, cardBalances, cardDueReminders, cardEntries, cardInfos, report } from '../money';
-import { loanDueReminders, loanStatus } from '../loans';
+import { loanDueReminders, loanStatus, loanStatuses } from '../loans';
 import { Store } from '../store';
 import { runTool } from '../tools';
 import { Fx } from '../fx';
@@ -169,6 +169,65 @@ describe('bills after the due date, and a credit line kept as both a card and a 
   // NOW is 2026-11-07; these bills were due on 2026-11-05.
   const bill = { total: 9000, due_date: '2026-11-05', statement_date: '2026-10-20' };
 
+  it('keeps similar loans separate and credits only the exact account in either ledger', async () => {
+    const { store, log, tool } = setup();
+    for (const name of ['KBank Gold', 'KBank Platinum', 'KBank']) {
+      await tool('loan_set', { name, payment: 2000, due_day: 5, balance: 9000, revolving: 'yes' });
+    }
+    expect(store.budget(chat).loans?.map((l) => l.name)).toEqual(['KBank Gold', 'KBank Platinum', 'KBank']);
+    await tool('card_bill_set', { card: 'KBank Gold x1111', ...bill });
+    await tool('card_bill_set', { card: 'KBank Platinum x2222', ...bill });
+    await log({ amount: 100, category: 'loan', loan: 'KBank' });
+    const ambiguous = await log({ amount: 200, category: 'card_payment', card: 'KBank' });
+    expect(ambiguous.content).toContain('Several saved cards match "KBank"');
+    await log({ amount: 300, category: 'card_payment', card: 'KBank Gold x1111' });
+    await log({ amount: 400, category: 'loan', loan: 'KBANK-PLATINUM' });
+    expect(loanStatuses(store, chat, '2026-11-07').map((s) => s.paid)).toEqual([300, 400, 100]);
+    const cards = cardBalances(store.money(chat), cardInfos(store.budget(chat)), '2026-11-07');
+    expect(cards.map((c) => [c.name, c.bill?.paid]).sort()).toEqual([['KBank Gold x1111', 300], ['KBank Platinum x2222', 400]]);
+  });
+
+  it('does not link a generic line to either of two equally named numbered cards', async () => {
+    const { store, log } = setup();
+    store.updateBudget(chat, {
+      loans: [{ name: 'Flash', payment: 2000, dueDay: 5, revolving: true }],
+      cards: ['Flash x1111', 'Flash x2222'].map((name) => ({ name, statementDay: 20, dueDay: 5 })),
+    });
+    expect(cardInfos(store.budget(chat)).every((c) => !c.line)).toBe(true);
+    await log({ amount: 500, category: 'card_payment', card: 'Flash x1111' });
+    expect(loanStatuses(store, chat, '2026-11-07')[0].paid).toBe(0);
+    expect(loanDueReminders(store, chat, NOW, TZ)).toHaveLength(1);
+  });
+
+  it('keeps the loan reminder until the linked card actually produces a reminder', async () => {
+    const { store, log } = setup();
+    const card = { name: 'Flash x1111', statementDay: 20, dueDay: 10, remindDays: 1 };
+    store.updateBudget(chat, {
+      loans: [{ name: 'Flash', payment: 2000, dueDay: 10, revolving: true }],
+      cards: [card],
+    });
+    const reminders = (now: Date) => [...cardDueReminders(store, chat, now, TZ), ...loanDueReminders(store, chat, now, TZ)];
+    const tomorrowDue = at('2026-11-09');
+    expect(reminders(tomorrowDue)).toEqual([expect.stringContaining('Flash instalment')]);
+    await log({ date: '2026-10-15', amount: 1000, card: card.name, paid_with: 'card' });
+    expect(reminders(NOW)).toEqual([expect.stringContaining('Flash instalment')]);
+    expect(reminders(tomorrowDue)).toEqual([expect.stringContaining('Flash x1111 bill')]);
+  });
+
+  it('subtracts payments from logged purchases less refunds until the estimated bill is covered', async () => {
+    const { store, log, command } = setup();
+    const card = 'Flash x1111';
+    store.updateBudget(chat, { cards: [{ name: card, statementDay: 20, dueDay: 5 }] });
+    await log({ date: '2026-10-15', amount: 10100, card, paid_with: 'card' });
+    await log({ date: '2026-10-16', amount: 100, category: 'refund', card, paid_with: 'card' });
+    await log({ amount: 100, category: 'card_payment', card });
+    expect(cardDueReminders(store, chat, NOW, TZ)).toEqual([expect.stringContaining('฿100 paid so far, estimated ฿9,900 left')]);
+    expect(await command('/budget cards')).toContain('paid ฿100, estimated ฿9,900 left');
+    await log({ amount: 9900, category: 'card_payment', card });
+    expect(cardDueReminders(store, chat, NOW, TZ)).toEqual([]);
+    expect(await command('/budget cards')).toContain('paid ฿10,000 ✅');
+  });
+
   it('a partly paid bill says so, not "no payment logged"; with the minimum paid, no overdue warning', async () => {
     const { tool, log, store } = setup();
     await tool('card_bill_set', { card: 'Example Gold x1111', ...bill, minimum: 9000 });
@@ -197,7 +256,7 @@ describe('bills after the due date, and a credit line kept as both a card and a 
     expect(cardDueReminders(store, chat, NOW, TZ)).toEqual([]); // the minimum is paid
     // Paid as the card bill: the loan sees it.
     await log({ date: '2026-11-05', amount: 500, category: 'card_payment', card: 'Example Flash x3333', payee: 'Example Bank', paid_with: 'bank' });
-    expect(loanStatus(store.money(chat), store.budget(chat).loans![0], '2026-11-07').paid).toBe(2500);
+    expect(loanStatus(store.money(chat), store.budget(chat).loans![0], '2026-11-07', store.budget(chat)).paid).toBe(2500);
   });
 
   it('a charge with no payee is never taken for a subscription', async () => {
@@ -300,7 +359,7 @@ describe('card_status: a card\'s bills in one call', () => {
 
     const text = (await tool('card_status', { card: 'store card' })).content;
     expect(text).toContain('Store Card x9999:');
-    expect(text).toContain('Latest statement 2026-10-06 to 2026-11-05, due 2026-11-25: purchases logged ฿2,500 (2); payments logged ฿1,500: ฿1,000 still to pay.');
+    expect(text).toContain('Latest statement 2026-10-06 to 2026-11-05, due 2026-11-25: purchases logged ฿2,500 (2); payments logged ฿1,500: estimated ฿1,000 still to pay.');
     expect(text).toContain('Statement before 2026-09-06 to 2026-10-05, due 2026-10-25: purchases logged ฿1,000 (1); payments logged ฿1,000: paid in full.');
     expect(text).toContain('Next statement so far: ฿300 (1 purchase(s) since 2026-11-05).');
     expect(text).toMatch(/Latest payments: #\d+ 2026-11-06 ฿1,500; #\d+ 2026-10-20 ฿1,000\./);

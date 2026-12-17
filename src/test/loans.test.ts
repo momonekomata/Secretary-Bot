@@ -26,14 +26,14 @@ function setup() {
 }
 
 describe('loan due dates', () => {
-  it('pick this month\'s due date until 10 days after it, and match loan names loosely', () => {
+  it('pick this month\'s due date until 10 days after it, and allow only the optional loan suffix', () => {
     expect(currentDue({ dueDay: 15 }, '2026-11-07')).toBe('2026-11-15');
     expect(currentDue({ dueDay: 15 }, '2026-11-25')).toBe('2026-11-15');
     expect(currentDue({ dueDay: 15 }, '2026-11-26')).toBe('2026-12-15');
     expect(currentDue({ dueDay: 31 }, '2026-02-10')).toBe('2026-02-28');
     expect(currentDue({ dueDay: 5 }, '2026-12-20')).toBe('2027-01-05');
     expect(sameLoan('Car loan', 'car')).toBe(true);
-    expect(sameLoan('Car loan', 'KBank car loan')).toBe(true);
+    expect(sameLoan('Car loan', 'KBank car loan')).toBe(false);
     expect(sameLoan('Car loan', 'House')).toBe(false);
     expect(cleanLoan({ name: 'Car', payment: '12,500', dueDay: 15 }, undefined, NOW)).toEqual({ name: 'Car', payment: 12500, dueDay: 15 });
     expect(cleanLoan({ name: 'Car', payment: 12500, dueDay: 0 }, undefined, NOW)).toBeNull();
@@ -52,11 +52,11 @@ describe('loans', () => {
     expect(r.content).toContain('Car loan: ฿12,500 due 15 Nov: paid ฿12,500 ✅ · ฿369,500 left (about 30 payment(s), not counting interest). Of this payment, ฿2,000 was interest.');
     expect(r.content).toContain('Spent ฿12,500'); // an instalment is spending
     const loan = store.budget(chat).loans![0];
-    expect(loanStatus(store.money(chat), loan, '2026-11-07')).toMatchObject({ due: '2026-11-15', paid: 12500, owed: 369500, interestPaid: 2000, done: false });
+    expect(loanStatus(store.money(chat), loan, '2026-11-07', store.budget(chat))).toMatchObject({ due: '2026-11-15', paid: 12500, owed: 369500, interestPaid: 2000, done: false });
     // With the last month: payments left counted to it.
     await setLoan({ name: 'car loan', end: '2027-01' });
     expect(store.budget(chat).loans![0]).toMatchObject({ name: 'Car loan', payment: 12500, balance: 380000, end: '2027-01' }); // the rest kept
-    expect(loanStatus(store.money(chat), store.budget(chat).loans![0], '2026-11-07')).toMatchObject({ left: 2, leftEstimated: false });
+    expect(loanStatus(store.money(chat), store.budget(chat).loans![0], '2026-11-07', store.budget(chat))).toMatchObject({ left: 2, leftEstimated: false });
     // A payment that doesn't say which loan: asked.
     expect((await pay(500)).content).toContain('Which loan #');
     // Without saved loans, Runa offers to save one.

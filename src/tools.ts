@@ -511,7 +511,7 @@ const MONEY: ToolSpec[] = [
     name: 'card_dates_set',
     description:
       'Save a credit card\'s statement day and payment due day (days of the month), e.g. "KTC closes on the 5th, due the 25th". ' +
-      'The user then gets a reminder a few days before each due date until the bill payment is logged, and bill payments are checked against the statement. remove: true forgets them.',
+      'The user gets reminders while a balance remains. Without a bank statement, the balance is estimated from logged purchases, refunds and payments. remove: true forgets the dates.',
     parameters: obj({
       card: str('The card, with its last 4 digits when known, e.g. "KTC x1234".'),
       statement_day: int('Day of the month the statement closes (1-31).'),
@@ -1455,7 +1455,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         );
         if (!loan) return fail(old ? 'Check the values: instalment in THB, due day 1-31, end as YYYY-MM, reminders 0-14 days.' : 'A new loan needs its monthly instalment and due day (1-31).');
         setLoan(ctx.store, ctx.chatKey, loan.name, loan);
-        return ok(`Saved. ${loanLine(loanStatus(ctx.store.money(ctx.chatKey), loan, localDay(now, tz)), localDay(now, tz))}\nReminders start ${loan.remindDays ?? 3} day(s) before each due date, until a payment for it is logged.`);
+        return ok(`Saved. ${loanLine(loanStatus(ctx.store.money(ctx.chatKey), loan, localDay(now, tz), ctx.store.budget(ctx.chatKey)), localDay(now, tz))}\nReminders start ${loan.remindDays ?? 3} day(s) before each due date, until a payment for it is logged.`);
       }
       case 'loan_plan': {
         const loan = findLoan(ctx.store.budget(ctx.chatKey).loans, s('name'));

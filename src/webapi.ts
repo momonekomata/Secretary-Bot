@@ -590,7 +590,7 @@ export function apiRoutes(deps: ApiDeps): Route[] {
               categories,
               // How it was paid, and (this month only) what's on each credit card since its last bill payment.
               methods: byMethod(inPeriod).map((m) => ({ key: m.method ?? 'unset', label: methodLabel(m.method), spent: Math.round(m.spent), cards: m.cards.map((c) => ({ name: c.name, spent: Math.round(c.spent) })) })),
-              loans: back === 0 ? (budget.loans ?? []).map((l) => { const s = loanStatus(all, l, today); return { name: l.name, lender: l.lender ?? null, payment: l.payment, dueDay: l.dueDay, end: l.end ?? null, remindDays: l.remindDays ?? 3, rate: l.rate ?? null, revolving: !!l.revolving, due: s.due, paid: s.paid, owed: s.owed, left: s.left, leftEstimated: s.leftEstimated, done: s.done, plan: s.plan ?? null }; }) : [],
+              loans: back === 0 ? (budget.loans ?? []).map((l) => { const s = loanStatus(all, l, today, budget); return { name: l.name, lender: l.lender ?? null, payment: l.payment, dueDay: l.dueDay, end: l.end ?? null, remindDays: l.remindDays ?? 3, rate: l.rate ?? null, revolving: !!l.revolving, due: s.due, paid: s.paid, owed: s.owed, left: s.left, leftEstimated: s.leftEstimated, done: s.done, plan: s.plan ?? null }; }) : [],
               loanNames: (budget.loans ?? []).map((l) => l.name),
               accounts: back === 0 ? accountStatuses(store, user.chatKey).map((s) => ({ name: s.account.name, balance: s.balance, told: s.told, toldAt: s.toldAt, moves: s.moves })) : [],
               payees: (budget.payees ?? []).map((x) => ({ name: x.name, words: x.words, limit: x.limit, spent: Math.round(payeeSpent(inPeriod, x)) })),

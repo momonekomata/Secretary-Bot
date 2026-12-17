@@ -176,7 +176,7 @@ describe('statement and due days', () => {
       { date: '2026-11-01', amount: 300, category: 'food', payee: 'Noodles', paid_with: 'card', card: 'KTC x1234' },
     ]);
     const [card] = cardBalances(store.money(chat), store.budget(chat).cards, '2026-11-07');
-    expect(card.bill).toEqual({ opened: '2026-09-26', closed: '2026-10-25', due: '2026-11-10', amount: 1200, count: 2, paid: 0, next: 300, nextCount: 1 });
+    expect(card.bill).toEqual({ opened: '2026-09-26', closed: '2026-10-25', due: '2026-11-10', amount: 1200, count: 2, paid: 0, remaining: 1200, next: 300, nextCount: 1 });
     expect(cardDueReminders(store, chat, NOW, 'Asia/Bangkok')).toEqual([
       '💳 The KTC VISA ****1234 bill is due in 3 day(s), on 10 Nov. Purchases logged on the statement to 25 Oct: ฿1,200 (2). Tell me when you\'ve paid it ("paid the KTC VISA ****1234 bill").',
     ]);

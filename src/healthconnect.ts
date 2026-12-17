@@ -1,6 +1,6 @@
 import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { createRequire } from 'node:module';
 import { unzipEntry } from './documents';
 import type { Confirmed, DayRecord, HealthDb } from './healthdb';
@@ -328,7 +328,7 @@ export function importHealthConnect(dir: string, db: HealthDb, timeZone = 'UTC')
     }
     const corrected = db.confirm(totals);
     const days = Object.keys(records);
-    db.noteImport(file.split('/').pop()!, days);
+    db.noteImport(win32.basename(file), days);
     const types: Record<string, number> = {};
     for (const r of Object.values(records)) {
       for (const [k, v] of Object.entries(r)) {
@@ -344,6 +344,8 @@ export function importHealthConnect(dir: string, db: HealthDb, timeZone = 'UTC')
 }
 
 export function formatHealthConnectReport(r: HealthConnectReport, historyDays: number): string {
+  // win32.basename accepts both Windows and POSIX separators, even on Linux.
+  const file = win32.basename(r.file);
   const names: Record<string, [string, string]> = {
     steps: ['steps', 'ก้าวเดิน'],
     energy: ['calories burned', 'แคลอรี่ที่เผาผลาญ'],
@@ -361,7 +363,7 @@ export function formatHealthConnectReport(r: HealthConnectReport, historyDays: n
     .sort((a, b) => b[1] - a[1])
     .map(([k, n]) => `• ${names[k] ? t(names[k][0], names[k][1]) : k}: ${t(`${n} days`, `${n} วัน`)}`);
   return [
-    t(`📲 Health Connect: ${r.days} days (${r.from} to ${r.to}) read from ${r.file.split('/').pop()}.`, `📲 Health Connect: อ่าน ${r.days} วัน (${r.from} ถึง ${r.to}) จาก ${r.file.split('/').pop()}`),
+    t(`📲 Health Connect: ${r.days} days (${r.from} to ${r.to}) read from ${file}.`, `📲 Health Connect: อ่าน ${r.days} วัน (${r.from} ถึง ${r.to}) จาก ${file}`),
     t('Added what was missing; days you already had keep their values.', 'เพิ่มข้อมูลที่ยังขาด วันที่มีข้อมูลอยู่แล้วไม่ถูกเขียนทับ'),
     ...(r.corrected
       ? [t(`Corrected ${r.corrected} of the last 7 days from this export (steps, calories).`, `แก้ไข ${r.corrected} วันจาก 7 วันล่าสุดตามไฟล์นี้ (ก้าวเดิน แคลอรี่)`)]

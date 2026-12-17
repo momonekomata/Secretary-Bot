@@ -786,7 +786,7 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
           if (!loan) return { text: t('Usage: /budget loan Car loan 12500 due 15 (add "owed 380000" for the amount still owed, "until 2029-06" for the last month, "remind 5" to be reminded 5 days ahead) · /budget loan Car loan off', 'วิธีใช้: /budget loan ผ่อนรถ 12500 due 15 (เพิ่ม "owed 380000" ยอดคงเหลือ, "until 2029-06" เดือนสุดท้าย, "remind 5" เตือนล่วงหน้า 5 วัน) · /budget loan ผ่อนรถ off') };
           setLoan(store, chatKey, loan.name, loan);
           const today = localDay(now, tz);
-          return view(`✅ ${loanLine(loanStatus(store.money(chatKey), loan, today), today)}\n${t(`I'll remind you ${loan.remindDays ?? 3} day(s) before each due date until a payment for it is logged.`, `จะเตือนล่วงหน้า ${loan.remindDays ?? 3} วันก่อนครบกำหนดทุกเดือน จนกว่าจะมีการจ่ายที่บันทึกไว้`)}`);
+          return view(`✅ ${loanLine(loanStatus(store.money(chatKey), loan, today, store.budget(chatKey)), today)}\n${t(`I'll remind you ${loan.remindDays ?? 3} day(s) before each due date until a payment for it is logged.`, `จะเตือนล่วงหน้า ${loan.remindDays ?? 3} วันก่อนครบกำหนดทุกเดือน จนกว่าจะมีการจ่ายที่บันทึกไว้`)}`);
         }
         if (word === 'account') {
           // /budget account <name> <balance> · /budget account <name> off
@@ -851,7 +851,7 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
           const today = localDay(now, tz);
           const loans = store.budget(chatKey).loans ?? [];
           if (!loans.length) return view(t('🏛️ No loans saved. Add one: /budget loan Car loan 12500 due 15 owed 380000', '🏛️ ยังไม่มีเงินกู้ที่บันทึกไว้ เพิ่มได้: /budget loan ผ่อนรถ 12500 due 15 owed 380000'));
-          return view([t('🏛️ Your loans:', '🏛️ เงินกู้ของคุณ:'), ...loans.map((l) => `• ${loanLine(loanStatus(store.money(chatKey), l, today), today).replace(/^🏛️ /, '')}`)].join('\n'));
+          return view([t('🏛️ Your loans:', '🏛️ เงินกู้ของคุณ:'), ...loans.map((l) => `• ${loanLine(loanStatus(store.money(chatKey), l, today, store.budget(chatKey)), today).replace(/^🏛️ /, '')}`)].join('\n'));
         }
         if (word === 'cards') {
           const today = localDay(now, tz);
