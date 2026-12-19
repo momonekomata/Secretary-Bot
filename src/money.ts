@@ -168,14 +168,26 @@ function cardId(name: string): { digits: string | null; brand: string | null } {
 
 const cardKey = (s: string) => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 
-/** A bare issuer can stand for a numbered card. Two distinct product names need stronger evidence. */
+/** Words that say it's a card but not which one ("KBank Platinum credit card" is "KBank Platinum"). */
+const GENERIC_CARD_WORDS = /credit|card|บัตรเครดิต|บัตร|visa|master ?card|jcb|amex|american express|union ?pay/g;
+/** A card's name without its last digits and generic words: "TTB Flash credit card" and "ttb Flash x2308" → "ttbflash". */
+export const cardCore = (name: string) => cardKey(withoutDigits(name).normalize('NFC').toLowerCase().replace(GENERIC_CARD_WORDS, ' '));
+
+/**
+ * Whether two card names can be the same card. With the last 4 digits on both, by the digits. Otherwise by the name
+ * once generic words are set aside, one name starting with the other: "KBank" or "KBank Platinum card" for
+ * "KBank Platinum x8480", but never "KBank Gold" for "KBank Platinum". When several saved cards match a name,
+ * cardInfoFor picks none.
+ */
 export function sameCard(a: string, b: string): boolean {
   if (cardKey(a) === cardKey(b)) return true;
   const x = cardId(a);
   const y = cardId(b);
   if (x.digits && y.digits) return x.digits === y.digits && (!x.brand || !y.brand || x.brand === y.brand);
-  if (!x.digits && !y.digits) return false;
-  return !!x.brand && x.brand === y.brand && (cardKey(x.digits ? b : a) === x.brand || cardKey(withoutDigits(a)) === cardKey(withoutDigits(b)));
+  const p = cardCore(a);
+  const q = cardCore(b);
+  if (!p || !q) return false;
+  return p === q || p.startsWith(q) || q.startsWith(p);
 }
 
 /** Spending (THB, flow out) split by how it was paid, with a total per credit card. */
@@ -221,7 +233,12 @@ function withoutDigits(name: string): string {
 export function cardInfos(budget: Budget): CardInfo[] {
   const lines = (budget.loans ?? []).filter((l) => l.revolving);
   const cards = budget.cards ?? [];
-  const links = cards.map((c) => findLoan(lines, c.name) ?? findLoan(lines, withoutDigits(c.name)));
+  // Linked only by the same name (digits and generic words aside), never by an issuer alone: "Flash" with
+  // "Flash x1111", but not "KBank" with "KBank Gold x1111".
+  const links = cards.map((c) => {
+    const same = lines.filter((l) => cardCore(l.name) === cardCore(c.name));
+    return same.length === 1 ? same[0] : undefined;
+  });
   return cards.map((c, i) => {
     const candidate = links[i];
     // An exact name wins. Never apply one generic line to two numbered cards.
@@ -335,7 +352,9 @@ export function cardBill(txns: Txn[], info: CardInfo, today: string): CardBill {
   const next = cardSpend(txns, info, (x) => x.day > s.closed);
   const paid = net(paymentsFor(txns, info).filter((x) => x.day > s.closed));
   const amount = net(on);
-  const remaining = Math.max(0, Math.round(((st?.total ?? amount) - paid) * 100) / 100);
+  const left = Math.round(((st?.total ?? amount) - paid) * 100) / 100;
+  // Under ฿1 left is rounding (a few satang between the bank and the log, or a converted foreign charge), not a bill.
+  const remaining = left < 1 ? 0 : left;
   return { ...s, amount, count: on.length, paid, remaining, next: net(next), nextCount: next.length, ...(st ? { stated: { total: st.total, ...(st.minimum ? { minimum: st.minimum } : {}) } } : {}) };
 }
 
@@ -432,12 +451,12 @@ export function cardPaymentCheck(txns: Txn[], payment: Txn, infos: CardInfo[] = 
     const st = info.statement && Math.abs(daysBetween(info.statement.closed, s.closed)) <= 3 ? info.statement : null;
     if (st) {
       const left = Math.round((st.total - paid) * 100) / 100;
-      const verdict = left === 0 ? 'It pays the statement in full.' : left > 0 ? `${baht(left)} of it is still to pay by ${st.due}.` : `That's ${baht(-left)} more than the statement asked for (it goes toward the next one).`;
+      const verdict = Math.abs(left) < 1 ? 'It pays the statement in full.' : left > 0 ? `${baht(left)} of it is still to pay by ${st.due}.` : `That's ${baht(-left)} more than the statement asked for (it goes toward the next one).`;
       return `${head} The bank's statement asked for ${baht(st.total)}: ${verdict}${Math.abs(st.total - logged) >= 1 ? ` (The logged purchases differ from the statement by ${baht(Math.abs(Math.round((st.total - logged) * 100) / 100))}: a carried-over balance, interest, fees or unlogged purchases.)` : ''}`;
     }
     if (!on.length) return `${head} Nothing was logged on that statement, so the bill can't be checked.`;
     const diff = Math.round((paid - logged) * 100) / 100;
-    if (diff === 0) return `${head} It matches.`;
+    if (Math.abs(diff) < 1) return `${head} It matches.`;
     return diff > 0
       ? `${head} ${baht(diff)} more than logged: maybe purchases that weren't logged, interest or fees.`
       : `${head} ${baht(-diff)} less than logged: a partial payment (the rest is still due by ${s.due}), or a refund that wasn't logged.`;
@@ -449,7 +468,7 @@ export function cardPaymentCheck(txns: Txn[], payment: Txn, infos: CardInfo[] = 
   if (!spend.length) return `No purchases on ${card} were logged ${from}, so the bill can't be checked.`;
   const diff = Math.round((payment.amount - logged) * 100) / 100;
   const verdict =
-    diff === 0
+    Math.abs(diff) < 1
       ? 'It matches.'
       : diff > 0
         ? `The bill is ${baht(diff)} more: maybe purchases that weren't logged, interest or fees.`
@@ -512,7 +531,7 @@ export function cardStatus(store: Store, chatKey: string, today: string, card = 
         const paid = r(net(payments.filter((x) => x.day > b.closed && x.day <= until)));
         const owes = b.stated ? b.stated.total : b.amount;
         const left = r(owes - paid);
-        const state = paid <= 0 ? (today > b.due ? 'NO PAYMENT LOGGED, past due' : 'no payment logged yet') : left === 0 ? 'paid in full' : left > 0 ? `${b.stated ? '' : 'estimated '}${baht(left)} still to pay` : `paid ${baht(-left)} more than it`;
+        const state = paid <= 0 ? (today > b.due ? 'NO PAYMENT LOGGED, past due' : 'no payment logged yet') : Math.abs(left) < 1 ? 'paid in full' : left > 0 ? `${b.stated ? '' : 'estimated '}${baht(left)} still to pay` : `paid ${baht(-left)} more than it`;
         lines.push(
           `  ${label} ${b.opened} to ${b.closed}, due ${b.due}: purchases logged ${baht(b.amount)} (${b.count})` +
             `${b.stated ? `; the bank's statement says ${baht(b.stated.total)}${b.stated.minimum ? ` (minimum ${baht(b.stated.minimum)})` : ''}` : ''}` +
@@ -540,7 +559,7 @@ export function dueCardBills(store: Store, chatKey: string, today: string) {
     const left = daysBetween(today, b.due);
     if (left > (info.remindDays ?? DEFAULT_REMIND_DAYS) || left < -7) continue;
     // Past the due date with at least the minimum paid, the rest just carries on to the next bill (with interest).
-    const minimumPaid = !!b.stated?.minimum && b.stated.minimum < b.stated.total && b.paid >= b.stated.minimum;
+    const minimumPaid = !!b.stated?.minimum && b.stated.minimum < b.stated.total && b.paid >= b.stated.minimum - 0.5;
     if (left < 0 && minimumPaid) continue;
     due.push({ info, b, left, minimumPaid });
   }

@@ -35,10 +35,19 @@ export const shortDay = (day: string) => {
 
 // Keep combining marks (including Thai vowels and tone marks) when normalizing names.
 const norm = (s: string) => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
-/** Allow "car" for "Car loan", but never infer an account from an issuer or arbitrary substring. */
+/**
+ * Whether a payment's loan name can mean this loan: the same name ("car" for "Car loan"), or one at the start or end
+ * of the other ("KBank car loan" for "Car loan", "ttb Flash cash" for "ttb Flash"), never a piece from the middle.
+ * findLoan only takes a match when it is the only one.
+ */
 export function sameLoan(a: string, b: string): boolean {
-  const key = (s: string) => norm(s.trim().replace(/\s+loan$/i, ''));
-  return !!key(a) && key(a) === key(b);
+  const key = (s: string) => norm(s.trim().replace(/\s+(loan|สินเชื่อ)$/i, ''));
+  const x = key(a);
+  const y = key(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  return short.length >= 3 && (long.startsWith(short) || long.endsWith(short));
 }
 export function findLoan(loans: Loan[] = [], name: string): Loan | undefined {
   const exact = loans.filter((l) => norm(l.name) === norm(name));
