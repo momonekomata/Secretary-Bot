@@ -228,6 +228,36 @@ describe('bills after the due date, and a credit line kept as both a card and a 
     expect(await command('/budget cards')).toContain('paid ฿10,000 ✅');
   });
 
+  it('still knows a card by the usual variations of its name, and a loan by its usual names', async () => {
+    const { sameCard } = await import('../money');
+    expect(sameCard('Example Platinum x8480', 'Example Platinum credit card')).toBe(true);
+    expect(sameCard('Example Flash x2308', 'EXAMPLE FLASH card')).toBe(true);
+    expect(sameCard('Example Visa', 'Example')).toBe(true);
+    expect(sameCard('บัตรเครดิต Example Choice', 'Example Choice')).toBe(true);
+    expect(sameCard('Example Gold x1111', 'Example Platinum')).toBe(false);
+    expect(sameCard('Example x1111', 'Example x2222')).toBe(false);
+    const { store, log } = setup();
+    store.updateBudget(chat, { cards: [{ name: 'Example Platinum x8480', statementDay: 20, dueDay: 5 }], loans: [{ name: 'Car loan', payment: 2000, dueDay: 5 }] });
+    await log({ date: '2026-10-15', amount: 700, card: 'Example Platinum credit card', paid_with: 'card' });
+    await log({ date: '2026-11-03', amount: 2000, category: 'loan', loan: 'Example car loan' });
+    expect(cardBalances(store.money(chat), cardInfos(store.budget(chat)), '2026-11-07')[0].bill?.amount).toBe(700);
+    expect(loanStatuses(store, chat, '2026-11-07')[0].paid).toBe(2000);
+  });
+
+  it('a revolving line named after the bank alone is not linked to that bank\'s card', async () => {
+    const { store } = setup();
+    store.updateBudget(chat, { loans: [{ name: 'Example', payment: 2000, dueDay: 5, revolving: true }], cards: [{ name: 'Example Platinum x8480', statementDay: 20, dueDay: 5 }] });
+    expect(cardInfos(store.budget(chat))[0].line).toBeUndefined();
+  });
+
+  it('satang left over is rounding, not a bill still to pay', async () => {
+    const { tool, log, store } = setup();
+    await tool('card_bill_set', { card: 'Example Gold x1111', ...bill, minimum: 900 });
+    await log({ date: '2026-11-04', amount: 8999.6, category: 'card_payment', payee: 'Example Bank', card: 'Example Gold x1111', paid_with: 'bank' });
+    expect(cardBalances(store.money(chat), cardInfos(store.budget(chat)), '2026-11-07')[0].bill?.remaining).toBe(0);
+    expect(cardDueReminders(store, chat, NOW, TZ)).toEqual([]);
+  });
+
   it('a partly paid bill says so, not "no payment logged"; with the minimum paid, no overdue warning', async () => {
     const { tool, log, store } = setup();
     await tool('card_bill_set', { card: 'Example Gold x1111', ...bill, minimum: 9000 });

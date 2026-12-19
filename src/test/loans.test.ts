@@ -26,14 +26,17 @@ function setup() {
 }
 
 describe('loan due dates', () => {
-  it('pick this month\'s due date until 10 days after it, and allow only the optional loan suffix', () => {
+  it('pick this month\'s due date until 10 days after it, and match loan names at their start or end', () => {
     expect(currentDue({ dueDay: 15 }, '2026-11-07')).toBe('2026-11-15');
     expect(currentDue({ dueDay: 15 }, '2026-11-25')).toBe('2026-11-15');
     expect(currentDue({ dueDay: 15 }, '2026-11-26')).toBe('2026-12-15');
     expect(currentDue({ dueDay: 31 }, '2026-02-10')).toBe('2026-02-28');
     expect(currentDue({ dueDay: 5 }, '2026-12-20')).toBe('2027-01-05');
     expect(sameLoan('Car loan', 'car')).toBe(true);
-    expect(sameLoan('Car loan', 'KBank car loan')).toBe(false);
+    expect(sameLoan('Car loan', 'KBank car loan')).toBe(true);
+    expect(sameLoan('ttb Flash', 'ttb Flash cash')).toBe(true);
+    expect(sameLoan('Home loan', 'Car loan')).toBe(false);
+    expect(sameLoan('Flash', 'KBank Flashy card')).toBe(false); // never a piece from the middle
     expect(sameLoan('Car loan', 'House')).toBe(false);
     expect(cleanLoan({ name: 'Car', payment: '12,500', dueDay: 15 }, undefined, NOW)).toEqual({ name: 'Car', payment: 12500, dueDay: 15 });
     expect(cleanLoan({ name: 'Car', payment: 12500, dueDay: 0 }, undefined, NOW)).toBeNull();
