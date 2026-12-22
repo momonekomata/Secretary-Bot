@@ -114,7 +114,7 @@ describe('food diary', () => {
     expect(r.content).toContain('Total: 670 kcal');
     expect(r.content).toContain('Target 1420 kcal: 750 kcal left');
     const id = store.food('telegram:1')[1].id;
-    expect((await tool(store, 'food_log_remove', { id })).content).toBe('Removed Fried egg (90 kcal).');
+    expect((await tool(store, 'food_log_remove', { id })).content).toMatch(/^Removed Fried egg \(90 kcal\)\. \(It can be brought back for 24 hours/);
     expect(store.food('telegram:1', '2026-11-07').map((f) => f.name)).toEqual(['Pad kra pao moo']);
     expect(store.weights('telegram:1')).toEqual([{ day: '2026-11-07', kg: 55 }]);
   });

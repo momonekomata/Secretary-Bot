@@ -1,10 +1,11 @@
 import type { Config, Effort } from './config';
+import { takeCalendarDeletes, takeDeleted } from './undo';
 import { dailyPoints, findHabits, routinesNote } from './patterns';
 import { FILE_ASK, type DocumentInput } from './documents';
 import type { KeptFile } from './receipts';
 import { correctTotalsWithAi } from './totals';
 import type { Google } from './google';
-import type { ImageInput, Provider, ToolSpec } from './llm/types';
+import type { ImageInput, Provider, ToolResult, ToolSpec } from './llm/types';
 import { characterPrompt, isBirthday, type Character } from './character';
 import type { Pictures } from './pictures';
 import { moodInstruction, splitMood } from './moods';
@@ -497,6 +498,10 @@ export class Agent {
     const calls: string[] = [];
     const tools: string[] = [];
     let toolMs = 0;
+    const breaker = new ToolBreaker();
+    // Undo buttons and calendar confirmations belong to the reply being written: nothing left from earlier.
+    takeDeleted(chatKey);
+    takeCalendarDeletes(chatKey);
     const result = await this.provider().run({
       model: this.model,
       effort: this.effort,
@@ -509,9 +514,12 @@ export class Agent {
       tools: this.tools,
       webTools: this.cfg.webTools,
       runTool: async (name, args) => {
+        // Circuit breaker: a tool that keeps failing in this reply isn't run again (no loop of retries).
+        const stopped = breaker.blocked(name);
+        if (stopped) return stopped;
         const t0 = Date.now();
         try {
-          return await runTool(name, args, {
+          return breaker.record(name, await runTool(name, args, {
             chatKey,
             store: this.store,
             cfg: this.cfg,
@@ -528,7 +536,7 @@ export class Agent {
             botName: this.botName,
             hermes: this.hermes,
             aiCost: (bill) => this.costReport(bill),
-          });
+          }));
         } finally {
           const ms = Date.now() - t0;
           toolMs += ms;
@@ -638,5 +646,47 @@ export class Agent {
     });
     const text = result.refused ? t("Sorry, I couldn't put that together.", 'ขอโทษนะ สรุปเรื่องนี้ให้ไม่ได้') : splitMood(result.text).text || t('(nothing to report)', '(ไม่มีอะไรต้องรายงาน)');
     return text + this.budgetFooter();
+  }
+}
+
+/**
+ * Stops a reply from retrying a failing tool over and over: after MAX_SAME_FAILURES failures of one tool in a row (or
+ * MAX_FAILURES failures of any tools in one reply), further calls aren't run and the AI is told to stop and say what
+ * went wrong. The provider's step limit still caps everything else.
+ */
+export const MAX_SAME_FAILURES = 3;
+export const MAX_FAILURES = 8;
+
+export class ToolBreaker {
+  private inARow = new Map<string, number>();
+  private total = 0;
+  private lastError = new Map<string, string>();
+
+  /** The answer for a call that shouldn't run, or null to run it. */
+  blocked(name: string): ToolResult | null {
+    const n = this.inARow.get(name) ?? 0;
+    if (n >= MAX_SAME_FAILURES)
+      return {
+        content: `Not run: ${name} has failed ${n} times in a row in this reply (last error: ${this.lastError.get(name) ?? 'unknown'}). Stop retrying it. Tell the user plainly what failed and what they can do; don't say it worked.`,
+        isError: true,
+      };
+    if (this.total >= MAX_FAILURES)
+      return { content: `Not run: ${this.total} tool calls have failed in this reply. Stop using tools now and tell the user plainly what failed.`, isError: true };
+    return null;
+  }
+
+  /** Counts a result; the failure that trips the breaker says so. */
+  record(name: string, r: ToolResult): ToolResult {
+    if (!r.isError) {
+      this.inARow.delete(name);
+      return r;
+    }
+    const n = (this.inARow.get(name) ?? 0) + 1;
+    this.inARow.set(name, n);
+    this.total++;
+    this.lastError.set(name, r.content.slice(0, 200));
+    if (n === MAX_SAME_FAILURES)
+      return { ...r, content: `${r.content}\n(${name} has now failed ${n} times in a row: it won't be run again in this reply. Stop retrying and tell the user what failed.)` };
+    return r;
   }
 }

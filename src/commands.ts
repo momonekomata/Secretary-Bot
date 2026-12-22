@@ -33,6 +33,7 @@ import { baht, billLine, budgetAlerts, cardBalances, cardInfos, cleanCardInfo, c
 import { cleanSubscription, dismissedText, dismissSubscription, monthSummary, nextCharge, setSubscription, subscriptionsText } from './insights';
 import { allFindings, insightsText } from './patterns';
 import { Commute, updateCommute } from './commute';
+import { binView, confirmCalendarDelete, undoIds, undoText } from './undo';
 import { formatReport, healthImport, importFromDrive } from './samsungexport';
 import type { LimitScope, Store } from './store';
 import { geocode } from './weather';
@@ -184,6 +185,7 @@ export function helpText(): string {
     t('💾 Your data: /export (food, weight, health history, memories and settings as a .zip)', '💾 ข้อมูลของคุณ: /export (อาหาร น้ำหนัก ประวัติสุขภาพ ความจำ และการตั้งค่า เป็นไฟล์ .zip)'),
     t('🚗 /commute: "leave by" alerts before calendar events with a place, with live traffic (needs Google Maps)', '🚗 /commute: แจ้งเตือน "ควรออกเดินทางภายใน" ก่อนนัดในปฏิทินที่มีสถานที่ ตามสภาพจราจรจริง (ต้องมี Google Maps)'),
     t('🔍 /insights: patterns across your sleep, steps, spending and food, and your routines (also a short note on Sunday evenings)', '🔍 /insights: รูปแบบที่เชื่อมโยงกันระหว่างการนอน ก้าวเดิน การใช้เงิน และอาหาร รวมถึงกิจวัตรของคุณ (และสรุปสั้นๆ ทุกเย็นวันอาทิตย์)'),
+    t('↩️ /undo: bring back something deleted in the last 24 hours (memories, food, drinks, transactions, preferences, lessons)', '↩️ /undo: กู้คืนสิ่งที่ลบไปใน 24 ชั่วโมงที่ผ่านมา (ความจำ อาหาร น้ำ รายการเงิน ความชอบ บทเรียน)'),
     t('☁️ /backup: an encrypted copy of everything to Google Drive now (also weekly by itself); /backup status', '☁️ /backup: สำรองทุกอย่างแบบเข้ารหัสไป Google Drive ตอนนี้ (และทุกสัปดาห์อัตโนมัติ) · /backup status'),
     t(
       '⚙️ Settings: /settings (AI model, thinking effort, voice translation), /limit (daily spending caps in USD), /stats (bill: the real Google Cloud bill), /status, /cleanup',
@@ -594,6 +596,11 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
           : null;
         const view = new Commute(store, google, agent.maps, cfg.timezone).statusText(now);
         return { text: err ? `${err}\n\n${view}` : view };
+      }
+      case '/undo': {
+        // /undo lists what was deleted in the last day; /undo 12 (or 12,13: the Undo buttons) brings it back.
+        const ids = undoIds(arg);
+        return ids.length ? { text: undoText(store, chatKey, ids, now) } : binView(store, chatKey, now);
       }
       case '/insights':
         return { text: insightsText(allFindings(store, agent.health.db, chatKey, now, cfg.timezone)) };
@@ -1584,6 +1591,9 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
       // --- Google ---
       case '/calendar': {
         if (!google) return needGoogle();
+        // The buttons under a reply where the AI prepared deleting an event: /calendar delete|keep <code>.
+        const [verb = '', code = ''] = arg.split(/\s+/);
+        if ((verb === 'delete' || verb === 'keep') && code) return { text: await confirmCalendarDelete(google, chatKey, code, verb === 'keep') };
         const days = Math.min(31, Math.max(1, Number(arg) || 1));
         return { text: `${t(`📅 Next ${days} day(s):`, `📅 ${days} วันข้างหน้า:`)}\n${formatEvents(await google.events(now, new Date(now.getTime() + days * 864e5)), cfg.timezone)}` };
       }
