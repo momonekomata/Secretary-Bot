@@ -187,6 +187,7 @@ It remembers the recent conversation. `/reset` forgets the conversation but keep
 | `/limit` | Daily spending limits in USD, with buttons; `/limit gemini 3`, `/limit claude warn 1`, `/limit all 5`, `/limit gemini off`, `/limit reset` |
 | `/cleanup` | Archive old usage logs now (also runs every night) |
 | `/export` | Download all your data as a .zip |
+| `/undo` | Bring back something Runa deleted in the last 24 hours (memories, food, drinks, transactions, preferences, lessons) |
 | `/backup` | Encrypted backup of everything to Google Drive now (it also runs weekly by itself); `/backup status` shows the last one |
 
 ### Hermes (your server)
@@ -231,7 +232,7 @@ Needs Google connected (SETUP-GUIDE Part 3). Just ask in plain words; the AI use
 
 | Service | What it can do |
 |---|---|
-| **Calendar** | Lists events from all your calendars (own, shared, family). It can also create, move or delete events: "Put lunch with Ken on Friday at 12". |
+| **Calendar** | Lists events from all your calendars (own, shared, family). It can also create, move or delete events: "Put lunch with Ken on Friday at 12". Deleting waits for you to tap 🗑️ Delete. |
 | **Gmail** | Searches and reads email, lists unread mail, and writes **drafts**. It never sends email itself, and only drafts to addresses you gave it. |
 | **Google Tasks** | Lists, adds and completes tasks. |
 | **Drive** | Searches and reads files: Docs, Sheets, PDFs, text. |
@@ -898,6 +899,14 @@ Edit `data/.env` on the NAS, then restart the container. Only the first group is
   - Money emails are read by an AI step that cannot take any actions.
 - **Hermes tasks need your tap:** the AI only prepares them, and a task never comes from an email, web page or file.
   Hermes asks again before a risky command.
+- **Deleting can be undone for a day.** When Runa deletes a memory, a food or drink entry, a transaction, a preference
+  or a lesson, her reply has an **↩️ Undo** button. `/undo` lists everything deleted in the last 24 hours, with a
+  button for each, and "undo that" in chat works too. A slip stays on the NAS until its transaction can no longer be
+  brought back.
+- **Calendar events are never deleted without your tap:** Runa prepares the deletion and shows **🗑️ Delete** and
+  **✖️ Keep it** buttons. From the app, the buttons come in Telegram.
+- **No endless retries:** if one of Runa's tools fails 3 times in a row while she answers (for example Google refusing
+  a request), she stops trying it and tells you what failed.
 - **Hermes's questions to the bot are shown in your chat** (unless Hermes asks quietly) and need `BOT_API_KEY`.
 - The GitHub repository is public, but it contains only code. Your `.env`, `data/` and Google files are never uploaded.
 

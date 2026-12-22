@@ -9,6 +9,7 @@ import { config } from './config';
 import { Google } from './google';
 import { backupProblem } from './backup';
 import { inflight } from './inflight';
+import { takeCalendarDeletes, takeDeleted } from './undo';
 import { anthropicCreate, ClaudeProvider } from './llm/claude';
 import { GEMINI_TIMEOUT_MS, GEMINI_VOICE_TIMEOUT_MS, GeminiProvider, type GenerateContent, geminiVoiceGenerate, withTimeout } from './llm/gemini';
 import { VertexGemini, vertexSetup } from './llm/vertex';
@@ -275,6 +276,17 @@ const appChat = async (chatKey: string, text: string, forAi?: string, images?: {
     throw new HttpError(502, friendlyError(e));
   }
   agent.hermes?.take(chatKey);
+  // The app has no buttons under replies: deletions say how to undo them, and a calendar deletion is confirmed in
+  // Telegram (sent there with its buttons).
+  const deleted = takeDeleted(chatKey);
+  const cal = takeCalendarDeletes(chatKey);
+  if (deleted.length) reply += `\n\n${t('(Deleted by mistake? Say "undo" or send /undo within 24 hours.)', '(ลบผิด? พิมพ์ "undo" หรือส่ง /undo ภายใน 24 ชั่วโมง)')}`;
+  if (cal.lines.length) {
+    if (chatKey.startsWith('telegram:')) {
+      channels.send(chatKey, cal.lines.join('\n\n'), cal.buttons).catch((e: Error) => console.log('Calendar confirmation to Telegram failed:', e.message));
+      reply += `\n\n${t('🗓️ Confirm the calendar deletion with the button I sent in Telegram.', '🗓️ ยืนยันการลบนัดในปฏิทินด้วยปุ่มที่ส่งไปใน Telegram')}`;
+    } else reply += `\n\n${t('🗓️ Deleting calendar events needs a confirmation button, which this chat can\'t show: delete it in Google Calendar.', '🗓️ การลบนัดในปฏิทินต้องกดปุ่มยืนยัน ซึ่งแชทนี้แสดงไม่ได้ ลบใน Google Calendar ได้เลย')}`;
+  }
   const pics = agent.pictures?.take(chatKey) ?? [];
   store.notePictures(chatKey, pics.flatMap((p) => (p.id ? [p.id] : [])));
   // The app shows the mood picture beside the reply (always, whatever the Telegram setting).

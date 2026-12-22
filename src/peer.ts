@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { takeCalendarDeletes, takeDeleted } from './undo';
 import { t } from './i18n';
 
 /**
@@ -100,6 +101,8 @@ export class PeerApi {
     } finally {
       agent.hermes?.take(chatKey);
       agent.pictures?.take(chatKey);
+      takeDeleted(chatKey);
+      takeCalendarDeletes(chatKey);
     }
     this.opts.log?.(`API: Hermes asked (${message.length} chars), replied ${reply.length} chars`);
     if (show) {

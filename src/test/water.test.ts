@@ -39,7 +39,7 @@ describe('logging water', () => {
     expect((await tool('water_log', { amount: '9000 ml' })).isError).toBe(true);
     const id = store.water(chat)[0].id;
     expect((await tool('water_status', {})).content).toContain(`#${id} 17:00 600 ml`);
-    expect((await tool('water_remove', { id })).content).toBe(`Removed drink #${id}.`);
+    expect((await tool('water_remove', { id })).content).toMatch(new RegExp(`^Removed drink #${id}\\. \\(It can be brought back`));
     expect(store.water(chat)).toEqual([]);
   });
 
@@ -112,7 +112,7 @@ describe('drinks logged with their calories', () => {
     expect(store.water(chat)).toHaveLength(1); // the croissant has no water
     await tool('food_log_remove', { id: food[1].id });
     expect(store.water(chat)).toHaveLength(1);
-    expect((await tool('food_log_remove', { id: food[0].id })).content).toBe('Removed Iced yuzu americano, venti (150 kcal, and its 591 ml of water).');
+    expect((await tool('food_log_remove', { id: food[0].id })).content).toMatch(/^Removed Iced yuzu americano, venti \(150 kcal, and its 591 ml of water\)\. \(It can be/);
     expect(store.water(chat)).toEqual([]);
     // Alcohol: what's left after the extra urine it causes, never below 0.
     await tool('food_log_add', { meal: 'dinner', eaten_at: '', items: [{ name: 'Beer', kcal: 140, water_ml: 330, alcohol_pct: 5 }, { name: 'Red wine', kcal: 125, water_ml: 150, alcohol_pct: 12 }] });

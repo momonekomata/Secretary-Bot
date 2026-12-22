@@ -279,8 +279,30 @@ export interface HermesRun {
   started: number;
 }
 
+/** Kinds of things the AI can delete that can be brought back for a day (undo.ts). */
+export type TrashKind = 'memory' | 'food' | 'money' | 'water' | 'preference' | 'lesson';
+
+/** Something deleted, kept for a day so it can be brought back. */
+export interface Trashed {
+  id: number;
+  chatKey: string;
+  kind: TrashKind;
+  /** ISO time it was deleted. */
+  at: string;
+  /** What it was, for the Undo button and /undo ("Lunch ฿120"). */
+  label: string;
+  item: unknown;
+  /** Water logged with a food entry; a preference's place in the list. */
+  extra?: { water?: WaterEntry[]; index?: number };
+}
+
+/** How long something deleted can still be brought back. */
+export const TRASH_MS = 24 * 3_600_000;
+
 interface Data {
   nextId: number;
+  /** Deleted things that can still be brought back (for TRASH_MS). */
+  trash?: Trashed[];
   /** Hermes tasks still running. */
   hermesRuns: HermesRun[];
   /** Water drunk, per chat. */
@@ -798,15 +820,81 @@ export class Store {
     return t;
   }
 
-  removeMoney(chatKey: string, id: number): Txn | null {
+  /** `keepFile`: the slip stays for now (the deletion can be undone; it goes when the undo expires). */
+  removeMoney(chatKey: string, id: number, keepFile = false): Txn | null {
     const t = this.money(chatKey).find((x) => x.id === id) ?? null;
     if (t) {
       this.data.money[chatKey] = this.money(chatKey).filter((x) => x.id !== id);
       this.save();
       // The slip goes with the last transaction read from it.
-      if (t.doc && !this.money(chatKey).some((x) => x.doc === t.doc)) this.receipts.remove(t.doc);
+      if (!keepFile) this.dropUnusedDoc(chatKey, t.doc);
     }
     return t;
+  }
+
+  private dropUnusedDoc(chatKey: string, doc: string | undefined) {
+    if (!doc || this.money(chatKey).some((x) => x.doc === doc)) return;
+    if ((this.data.trash ?? []).some((x) => x.kind === 'money' && (x.item as Txn).doc === doc)) return;
+    this.receipts.remove(doc);
+  }
+
+  // --- deleted things that can be brought back ---
+
+  /** Keeps something just deleted for a day, so it can be brought back. */
+  trashItem(chatKey: string, kind: TrashKind, label: string, item: unknown, extra?: Trashed['extra'], now = new Date()): Trashed {
+    this.pruneTrash(now);
+    const t: Trashed = { id: this.data.nextId++, chatKey, kind, at: now.toISOString(), label: label.slice(0, 80), item, ...(extra ? { extra } : {}) };
+    this.data.trash = [...(this.data.trash ?? []), t].slice(-200);
+    this.save();
+    return t;
+  }
+
+  /** What this chat deleted in the last day, newest first. */
+  trashed(chatKey: string, now = new Date()): Trashed[] {
+    return (this.data.trash ?? []).filter((x) => x.chatKey === chatKey && now.getTime() - Date.parse(x.at) < TRASH_MS).reverse();
+  }
+
+  /** Puts a deleted thing back where it was. Null when it's gone (expired, or brought back already). */
+  restore(chatKey: string, id: number, now = new Date()): Trashed | null {
+    const t = this.trashed(chatKey, now).find((x) => x.id === id);
+    if (!t) return null;
+    const byId = <T extends { id: number }>(list: T[], item: T) => [...list.filter((x) => x.id !== item.id), item].sort((a, b) => a.id - b.id);
+    switch (t.kind) {
+      case 'memory':
+        this.data.memories[chatKey] = byId(this.memories(chatKey), t.item as Memory);
+        break;
+      case 'lesson':
+        this.data.lessons[chatKey] = byId(this.lessons(chatKey), t.item as Lesson);
+        break;
+      case 'food':
+        this.data.food[chatKey] = byId(this.food(chatKey), t.item as FoodEntry);
+        for (const w of t.extra?.water ?? []) this.data.water[chatKey] = byId(this.water(chatKey), w);
+        break;
+      case 'water':
+        this.data.water[chatKey] = byId(this.water(chatKey), t.item as WaterEntry);
+        break;
+      case 'money':
+        this.data.money[chatKey] = byId(this.money(chatKey), t.item as Txn);
+        break;
+      case 'preference': {
+        const prefs = [...(this.data.settings.preferences ?? [])];
+        prefs.splice(Math.min(t.extra?.index ?? prefs.length, prefs.length), 0, t.item as string);
+        this.data.settings = { ...this.data.settings, preferences: prefs };
+        break;
+      }
+    }
+    this.data.trash = (this.data.trash ?? []).filter((x) => x !== t);
+    this.save();
+    return t;
+  }
+
+  /** Forgets deleted things older than a day (and a slip no transaction uses any more). */
+  private pruneTrash(now: Date) {
+    const all = this.data.trash ?? [];
+    const old = all.filter((x) => now.getTime() - Date.parse(x.at) >= TRASH_MS);
+    if (!old.length) return;
+    this.data.trash = all.filter((x) => !old.includes(x));
+    for (const x of old) if (x.kind === 'money') this.dropUnusedDoc(x.chatKey, (x.item as Txn).doc);
   }
 
   budget(chatKey: string): Budget {

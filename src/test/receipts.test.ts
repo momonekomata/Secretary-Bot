@@ -88,7 +88,11 @@ describe('kept slips and statements', () => {
     // Slip A is still used by the cafe entry; deleting both lets it go.
     await tool('money_remove', { id: a.id });
     expect(store.receipts.get(chat, a.doc!)).not.toBeNull();
-    await tool('money_remove', { id: store.money(chat).find((x) => x.payee === 'Cafe')!.id });
+    const cafe = store.money(chat).find((x) => x.payee === 'Cafe')!;
+    await tool('money_remove', { id: cafe.id });
+    // Kept while the deletion can still be undone (a day), then let go.
+    expect(store.receipts.get(chat, a.doc!)).not.toBeNull();
+    store.trashItem(chat, 'memory', 'later', {}, undefined, new Date(Date.now() + 25 * 3_600_000));
     expect(store.receipts.get(chat, a.doc!)).toBeNull();
   });
 
