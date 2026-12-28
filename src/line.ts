@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { IncomingImage } from './agent';
 import { friendlyError, speechFailed, type Channel, type IncomingMessage, type Secretary } from './channel';
 import { chunkText } from './chunk';
-import type { Button } from './commands';
+import type { Button, CommandReply } from './commands';
 import type { Config } from './config';
 import { hasFfmpeg, toM4a } from './audio';
 import { fileTooBig, MAX_FILE_BYTES, UserFacingError, voiceTooLong } from './documents';
@@ -146,6 +146,31 @@ export class Line implements Channel {
     await this.post('/message/push', { to, messages });
   }
 
+  /** Sends a whole reply: text, buttons, pictures, file link and speech. Without a reply token it's pushed. */
+  async sendReply(to: string, reply: CommandReply, replyToken?: string) {
+    let text = reply.text;
+    if (reply.file) {
+      const link = this.files?.enabled ? this.files.add(reply.file.name, 'application/octet-stream', reply.file.data, 7 * 24 * 3600_000) : null;
+      text += `\n${fileNote(reply.file.name, link)}`;
+    }
+    if (reply.samples) {
+      text = `${t('🎧 Voice samples play on Telegram. You can still pick a voice here:', '🎧 ตัวอย่างเสียงเล่นได้ใน Telegram แต่เลือกเสียงที่นี่ได้:')}`;
+      reply = { ...reply, buttons: reply.samples.footer.buttons };
+    }
+    const images: object[] = [];
+    for (const p of reply.pictures ?? []) {
+      if (!this.files?.enabled) {
+        text = [text, t('🎨 Pictures on LINE need PUBLIC_URL (see SETUP-GUIDE.md); they show on Telegram.', '🎨 การส่งภาพใน LINE ต้องตั้ง PUBLIC_URL ก่อน (ดู SETUP-GUIDE.md) ใน Telegram ดูได้เลย')].filter(Boolean).join('\n\n');
+        break;
+      }
+      const url = this.files.add(p.mimeType.includes('jpeg') ? 'picture.jpg' : 'picture.png', p.mimeType, p.data, 7 * 24 * 3600_000);
+      images.push({ type: 'image', originalContentUrl: url, previewImageUrl: url });
+    }
+    const spoken = reply.speak ? await this.audioMessage(reply.speak) : null;
+    if (spoken?.error) text = [text || reply.speak, spoken.error].filter(Boolean).join('\n\n');
+    await this.respond(replyToken, to, text, reply.buttons, [...images, ...(spoken?.audio ? [spoken.audio] : [])]);
+  }
+
   /** Call with the parsed request body after the signature has been verified. */
   async handleWebhook(body: { events?: LineEvent[] }) {
     await Promise.all((body.events ?? []).map((e) => this.handleEvent(e)));
@@ -182,30 +207,8 @@ export class Line implements Channel {
         const { type, buf } = await this.content(ev.message.id);
         incoming.file = { name, mime: type || 'application/octet-stream', data: buf };
       }
-      let reply = await this.secretary.handle(incoming);
-      if (reply) {
-        let text = reply.text;
-        if (reply.file) {
-          const link = this.files?.enabled ? this.files.add(reply.file.name, 'application/octet-stream', reply.file.data, 7 * 24 * 3600_000) : null;
-          text += `\n${fileNote(reply.file.name, link)}`;
-        }
-        if (reply.samples) {
-          text = `${t('🎧 Voice samples play on Telegram. You can still pick a voice here:', '🎧 ตัวอย่างเสียงเล่นได้ใน Telegram แต่เลือกเสียงที่นี่ได้:')}`;
-          reply = { ...reply, buttons: reply.samples.footer.buttons };
-        }
-        const images: object[] = [];
-        for (const p of reply.pictures ?? []) {
-          if (!this.files?.enabled) {
-            text = [text, t('🎨 Pictures on LINE need PUBLIC_URL (see SETUP-GUIDE.md); they show on Telegram.', '🎨 การส่งภาพใน LINE ต้องตั้ง PUBLIC_URL ก่อน (ดู SETUP-GUIDE.md) ใน Telegram ดูได้เลย')].filter(Boolean).join('\n\n');
-            break;
-          }
-          const url = this.files.add(p.mimeType.includes('jpeg') ? 'picture.jpg' : 'picture.png', p.mimeType, p.data, 7 * 24 * 3600_000);
-          images.push({ type: 'image', originalContentUrl: url, previewImageUrl: url });
-        }
-        const spoken = reply.speak ? await this.audioMessage(reply.speak) : null;
-        if (spoken?.error) text = [text || reply.speak, spoken.error].filter(Boolean).join('\n\n');
-        await this.respond(ev.replyToken, chatId, text, reply.buttons, [...images, ...(spoken?.audio ? [spoken.audio] : [])]);
-      }
+      const reply = await this.secretary.handle(incoming);
+      if (reply) await this.sendReply(chatId, reply, ev.replyToken);
     } catch (e) {
       this.log('LINE handler error:', e);
       await this.send(chatId, friendlyError(e)).catch(() => undefined);

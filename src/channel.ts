@@ -9,8 +9,8 @@ import type { Briefings } from './briefings';
 import { runCommand, SLOW_COMMANDS, type Button, type CommandReply } from './commands';
 import type { Config } from './config';
 import type { GenerateContent } from './llm/gemini';
-import { withProposals } from './hermes';
-import { undoButtons, withActions } from './undo';
+import { finishReply } from './finishreply';
+import { withActions } from './undo';
 import type { Store } from './store';
 import { joinSpeech, splitLanguages, styleRejected, trimSilence, wav, voiceName, modelUnavailable, type SpeechLang, speakable, synthesize, toGeminiAudio, TTS_MODELS, type Speech } from './audio';
 import { documentKind, FILE_ASK, fileToInput, pdfLocked, UserFacingError } from './documents';
@@ -29,6 +29,8 @@ export interface Channel {
   readonly prefix: string;
   /** Sends `text` to the chat with id `chatId` (the part of the chat key after the prefix). */
   send(chatId: string, text: string, buttons?: Button[][]): Promise<void>;
+  /** Sends a whole reply (pictures, buttons…), where the platform supports it. */
+  sendReply?(chatId: string, reply: CommandReply): Promise<void>;
   /** Sends a file, where the platform supports it. */
   sendFile?(chatId: string, name: string, data: Buffer, caption: string): Promise<void>;
   /** Sends without a sound or vibration, where the platform supports it. */
@@ -52,6 +54,13 @@ export class Channels {
   async send(chatKey: string, text: string, buttons?: Button[][]) {
     const [channel, id] = this.resolve(chatKey);
     await channel.send(id, text, buttons);
+  }
+
+  /** Sends a whole reply, with its pictures and buttons. */
+  async sendReply(chatKey: string, reply: CommandReply) {
+    const [channel, id] = this.resolve(chatKey);
+    if (channel.sendReply) await channel.sendReply(id, reply);
+    else await channel.send(id, reply.text, reply.buttons);
   }
 
   /** Sends without a sound where the platform can (Telegram). Elsewhere nothing is sent: returns false. */
@@ -164,48 +173,12 @@ export class Secretary {
   /** Returns the reply to send, or null to stay silent. */
   async handle(m: IncomingMessage): Promise<CommandReply | null> {
     try {
-      const { result, deleted, calendar: cal } = await withActions(() => this.route(m));
-      let reply = result;
-      // Pictures the AI drew during this reply go out with it.
-      const drawn = this.agent.pictures?.take(m.chatKey) ?? [];
-      const mood = this.agent.takeMood(m.chatKey);
-      this.store.notePictures(m.chatKey, drawn.flatMap((p) => (p.id ? [p.id] : [])));
-      if (drawn.length) {
-        const base = reply ?? { text: '' };
-        reply = { ...base, pictures: [...(base.pictures ?? []), ...drawn], buttons: base.buttons ?? [[{ label: t('⭐ Use as my look', '⭐ ใช้เป็นลุคของฉัน'), command: '/draw look' }]] };
-      } else if (reply && mood) {
-        // The picture for the reply's mood, when one is set (and the setting says to send it now).
-        const pic = this.moodPicture(m.chatKey, mood);
-        if (pic) reply = { ...reply, pictures: [...(reply.pictures ?? []), pic] };
-      }
-      // What the AI deleted can be undone for a day; a calendar event it wants to delete waits for a tap.
-      if (deleted.length || cal.lines.length) {
-        const base = reply ?? { text: '' };
-        reply = { ...base, text: [base.text, ...cal.lines].filter(Boolean).join('\n\n'), buttons: [...(base.buttons ?? []), ...cal.buttons, ...undoButtons(deleted)] };
-      }
-      // Tasks the AI prepared for Hermes wait for the user's tap.
-      const proposed = this.agent.hermes?.take(m.chatKey) ?? [];
-      return proposed.length ? withProposals(reply ?? { text: '' }, proposed) : reply;
+      return finishReply(this.agent, this.store, m.chatKey, await withActions(() => this.route(m)));
     } catch (e) {
       // A spending cap is an answer, not an error.
       if (e instanceof BudgetExceeded) return { text: e.message };
       throw e;
     }
-  }
-
-  /** The mood each chat last got a picture for (so "when the mood changes" sends one only on a change). */
-  private lastMood = new Map<string, string>();
-
-  /** The picture for `mood` when one is set and the moodPhotos setting says to send it now. */
-  private moodPicture(chatKey: string, mood: string) {
-    const s = this.store.settings();
-    const id = s.moodPictures?.[mood];
-    const mode = s.moodPhotos ?? 'change';
-    if (!id || mode === 'off') return null;
-    if (mode === 'change' && this.lastMood.get(chatKey) === mood) return null;
-    const pic = this.agent.pictures?.galleryImage(id) ?? null;
-    if (pic) this.lastMood.set(chatKey, mood);
-    return pic;
   }
 
   private notifier: ((chatKey: string, text: string) => Promise<void>) | null = null;

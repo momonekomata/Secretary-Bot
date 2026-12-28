@@ -8,6 +8,7 @@ import { geminiUsage, type GenerateContent } from './llm/gemini';
 import type { ImageInput } from './llm/types';
 import type { Usage } from './models';
 import type { Store } from './store';
+import { currentReply } from './replyactions';
 
 /**
  * Pictures of the bot's character, drawn by a Gemini image model from its character sheet. A saved reference
@@ -81,7 +82,6 @@ export class Pictures {
   private memory: { last?: Picture; reference?: Picture } = {};
   /** Gallery in memory when there's no data folder (tests). */
   private memGallery: (GalleryItem & { data: Buffer })[] = [];
-  private outbox = new Map<string, Picture[]>();
 
   constructor(
     private readonly opts: {
@@ -277,15 +277,9 @@ export class Pictures {
     if (this.dir) for (const f of ['reference.img', 'reference.json']) rmSync(join(this.dir, f), { force: true });
   }
 
-  /** Queues a picture to go out with the current reply in `chatKey` (from the AI tool). */
-  queue(chatKey: string, p: Picture) {
-    this.outbox.set(chatKey, [...(this.outbox.get(chatKey) ?? []), p].slice(-4));
-  }
-
-  /** Takes the pictures queued for `chatKey`. */
-  take(chatKey: string): Picture[] {
-    const out = this.outbox.get(chatKey) ?? [];
-    this.outbox.delete(chatKey);
-    return out;
+  /** Queues a picture to go out with the reply being written (from the AI tool), the last 4 at most. */
+  queue(p: Picture) {
+    const reply = currentReply();
+    if (reply) reply.pictures = [...reply.pictures, p].slice(-4);
   }
 }

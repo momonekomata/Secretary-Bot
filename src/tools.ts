@@ -1611,7 +1611,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         const aspect = (ASPECTS as readonly string[]).includes(s('aspect')) ? (s('aspect') as Aspect) : undefined;
         try {
           const pic = await pics.draw(s('scene'), { aspect, botName: ctx.botName ?? 'me', character: ctx.store.settings().character, style: s('style') || ctx.store.settings().pictureStyle });
-          pics.queue(ctx.chatKey, pic);
+          pics.queue(pic);
           return ok(
             'Picture drawn; it is sent with your reply. Add a short line in character, and do not describe the picture at length.' +
               (ctx.store.settings().character?.looks?.length ? '' : ' Your character sheet has no looks yet: suggest the user describes how you look (/character) so pictures stay consistent.') +

@@ -9,15 +9,12 @@ function setup(opts: { key?: string; chatKey?: string; reply?: (text: string) =>
   const sent: { chatKey: string; text: string }[] = [];
   const remembered: { chatKey: string; userSide: string; botSide: string }[] = [];
   const asked: { chatKey: string; text: string; kind?: string }[] = [];
-  const taken: string[] = [];
   const agent: PeerAgent = {
     botName: 'Testbot',
     reply: async (input) => {
       asked.push(input);
       return opts.reply ? opts.reply(input.text) : 'You have 2 reminders today.';
     },
-    hermes: { take: (k) => (taken.push(`hermes:${k}`), []) },
-    pictures: { take: (k) => (taken.push(`pictures:${k}`), []) },
   };
   const api = new PeerApi({
     key: opts.key ?? KEY,
@@ -29,7 +26,7 @@ function setup(opts: { key?: string; chatKey?: string; reply?: (text: string) =>
     },
     remember: (chatKey, userSide, botSide) => remembered.push({ chatKey, userSide, botSide }),
   });
-  return { api, sent, remembered, asked, taken };
+  return { api, sent, remembered, asked };
 }
 
 describe('authorized', () => {
@@ -74,7 +71,6 @@ describe('PeerApi', () => {
     expect(s.asked[0].kind).toBe('hermes-ask');
     expect(s.asked[0].text).toMatch(/^\[A message from Hermes Agent/);
     expect(s.asked[0].text).toMatch(/What reminders are due today\?$/);
-    expect(s.taken).toEqual([`hermes:${CHAT}`, `pictures:${CHAT}`]);
     expect(s.sent).toEqual([{ chatKey: CHAT, text: '💬 Hermes asked me: What reminders are due today?\n\nYou have 2 reminders today.' }]);
   });
 
@@ -91,10 +87,9 @@ describe('PeerApi', () => {
     expect(out).toEqual({ status: 200, body: { reply: 'You have 2 reminders today.' } });
   });
 
-  it('drops prepared Hermes tasks even when the reply fails', async () => {
+  it('passes on a failed reply', async () => {
     const s = setup({ reply: async () => Promise.reject(new Error('AI down')) });
     await expect(s.api.handle('POST', '/api/ask', AUTH, JSON.stringify({ message: 'ping' }))).rejects.toThrow('AI down');
-    expect(s.taken).toEqual([`hermes:${CHAT}`, `pictures:${CHAT}`]);
   });
 
   it('posts a message to the owner chat and keeps it in the history', async () => {

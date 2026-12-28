@@ -1,6 +1,7 @@
 import type { Button, CommandReply } from './commands';
 import { t } from './i18n';
 import type { HermesRun } from './store';
+import { currentReply } from './replyactions';
 
 /**
  * Hermes Agent (Nous Research), running on another machine: the bot hands it tasks it can't do itself (shell
@@ -116,7 +117,6 @@ const DEEP_NOTE =
 export class Hermes {
   private jobs = new Map<number, HermesJob>();
   private nextId = 1;
-  private outbox = new Map<string, HermesJob[]>();
   private sessions = new Map<string, { id: string; at: number }>();
   private sendFn: HermesSend | null = null;
   private doneFn: HermesDone | null = null;
@@ -175,19 +175,12 @@ export class Hermes {
 
   /** A task the AI prepared: it waits for the user's tap. Null when this reply already has the most. */
   propose(chatKey: string, task: string, deep = false): HermesJob | null {
-    const queued = this.outbox.get(chatKey) ?? [];
-    if (queued.length >= MAX_PROPOSALS) return null;
+    const reply = currentReply();
+    if (reply && reply.hermes.length >= MAX_PROPOSALS) return null;
     const job: HermesJob = { id: this.nextId++, chatKey, task, state: 'proposed', created: this.now(), ...(deep || isDeepResearch(task) ? { deep: true } : {}) };
     this.jobs.set(job.id, job);
-    this.outbox.set(chatKey, [...queued, job]);
+    reply?.hermes.push(job); // shown under the reply with Send / Cancel buttons
     return job;
-  }
-
-  /** The tasks prepared during this reply, to show with Send / Cancel buttons. */
-  take(chatKey: string): HermesJob[] {
-    const out = this.outbox.get(chatKey) ?? [];
-    this.outbox.delete(chatKey);
-    return out;
   }
 
   /** Tasks in this chat that are waiting or running. */

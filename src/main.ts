@@ -275,10 +275,9 @@ const appChat = async (chatKey: string, text: string, forAi?: string, images?: {
     console.log('App chat error:', e);
     throw new HttpError(502, friendlyError(e));
   }
-  agent.hermes?.take(chatKey);
   // The app has no buttons under replies: deletions say how to undo them, and a calendar deletion is confirmed in
   // Telegram (sent there with its buttons).
-  const { deleted, calendar: cal } = done;
+  const { deleted, calendar: cal, pictures: pics, mood } = done;
   let reply = done.result;
   if (deleted.length) reply += `\n\n${t('(Deleted by mistake? Say "undo" or send /undo within 24 hours.)', '(ลบผิด? พิมพ์ "undo" หรือส่ง /undo ภายใน 24 ชั่วโมง)')}`;
   if (cal.lines.length) {
@@ -287,10 +286,8 @@ const appChat = async (chatKey: string, text: string, forAi?: string, images?: {
       reply += `\n\n${t('🗓️ Confirm the calendar deletion with the button I sent in Telegram.', '🗓️ ยืนยันการลบนัดในปฏิทินด้วยปุ่มที่ส่งไปใน Telegram')}`;
     } else reply += `\n\n${t('🗓️ Deleting calendar events needs a confirmation button, which this chat can\'t show: delete it in Google Calendar.', '🗓️ การลบนัดในปฏิทินต้องกดปุ่มยืนยัน ซึ่งแชทนี้แสดงไม่ได้ ลบใน Google Calendar ได้เลย')}`;
   }
-  const pics = agent.pictures?.take(chatKey) ?? [];
   store.notePictures(chatKey, pics.flatMap((p) => (p.id ? [p.id] : [])));
   // The app shows the mood picture beside the reply (always, whatever the Telegram setting).
-  const mood = agent.takeMood(chatKey);
   const moodId = mood ? store.settings().moodPictures?.[mood] : undefined;
   // A silent copy in Telegram, so that chat has the whole conversation too (no sound or vibration).
   if (store.settings().appChatCopies !== false && chatKey.startsWith('telegram:')) {
