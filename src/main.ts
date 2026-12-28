@@ -9,7 +9,7 @@ import { config } from './config';
 import { Google } from './google';
 import { backupProblem } from './backup';
 import { inflight } from './inflight';
-import { takeCalendarDeletes, takeDeleted } from './undo';
+import { withActions } from './undo';
 import { anthropicCreate, ClaudeProvider } from './llm/claude';
 import { GEMINI_TIMEOUT_MS, GEMINI_VOICE_TIMEOUT_MS, GeminiProvider, type GenerateContent, geminiVoiceGenerate, withTimeout } from './llm/gemini';
 import { VertexGemini, vertexSetup } from './llm/vertex';
@@ -266,9 +266,9 @@ if (hermes.available) hermes.resume();
 // The app's chat is the same conversation as Telegram. Pictures drawn on the way come back with the reply;
 // Hermes tasks the AI prepares need Telegram's Send button, so they're dropped here (as in the bot's own API).
 const appChat = async (chatKey: string, text: string, forAi?: string, images?: { mediaType: string; data: string }[], documents?: DocumentInput[]) => {
-  let reply: string;
+  let done: Awaited<ReturnType<typeof withActions<string>>>;
   try {
-    reply = await agent.reply({ chatKey, text, fileText: forAi, images: images as ImageInput[] | undefined, documents, fileNames: documents?.map((d) => d.name), kind: 'app' });
+    done = await withActions(() => agent.reply({ chatKey, text, fileText: forAi, images: images as ImageInput[] | undefined, documents, fileNames: documents?.map((d) => d.name), kind: 'app' }));
   } catch (e) {
     // The app shows the same explanation as Telegram ("the AI key was rejected", "try again shortly"…), not a bare
     // "Something went wrong"; the full error goes to the log.
@@ -278,8 +278,8 @@ const appChat = async (chatKey: string, text: string, forAi?: string, images?: {
   agent.hermes?.take(chatKey);
   // The app has no buttons under replies: deletions say how to undo them, and a calendar deletion is confirmed in
   // Telegram (sent there with its buttons).
-  const deleted = takeDeleted(chatKey);
-  const cal = takeCalendarDeletes(chatKey);
+  const { deleted, calendar: cal } = done;
+  let reply = done.result;
   if (deleted.length) reply += `\n\n${t('(Deleted by mistake? Say "undo" or send /undo within 24 hours.)', '(ลบผิด? พิมพ์ "undo" หรือส่ง /undo ภายใน 24 ชั่วโมง)')}`;
   if (cal.lines.length) {
     if (chatKey.startsWith('telegram:')) {

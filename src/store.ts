@@ -292,8 +292,13 @@ export interface Trashed {
   /** What it was, for the Undo button and /undo ("Lunch ฿120"). */
   label: string;
   item: unknown;
-  /** Water logged with a food entry; a preference's place in the list. */
-  extra?: { water?: WaterEntry[]; index?: number };
+  /**
+   * Water logged with a food entry; a preference's place in the list; for a transaction, the look-alikes that were
+   * logged beside it (so are separate payments, not copies of it).
+   */
+  extra?: { water?: WaterEntry[]; index?: number; alongside?: number[] };
+  /** The bin number of the first thing deleted in the same reply, so one button can bring them all back. */
+  group?: number;
 }
 
 /** How long something deleted can still be brought back. */
@@ -393,7 +398,32 @@ export class Store {
     }
   }
 
+  private batching = false;
+  private unsaved = false;
+
+  /**
+   * Runs `fn` and writes the file once at the end, so stopping midway can't leave half of a change on disk (something
+   * removed but not yet in the bin). `fn` must not await.
+   */
+  atomically<T>(fn: () => T): T {
+    if (this.batching) return fn();
+    this.batching = true;
+    try {
+      return fn();
+    } finally {
+      this.batching = false;
+      if (this.unsaved) {
+        this.unsaved = false;
+        this.save();
+      }
+    }
+  }
+
   private save() {
+    if (this.batching) {
+      this.unsaved = true;
+      return;
+    }
     if (!this.file) return;
     const tmp = `${this.file}.tmp`;
     writeFileSync(tmp, JSON.stringify(this.data, null, 1));
@@ -840,11 +870,13 @@ export class Store {
 
   // --- deleted things that can be brought back ---
 
-  /** Keeps something just deleted for a day, so it can be brought back. */
-  trashItem(chatKey: string, kind: TrashKind, label: string, item: unknown, extra?: Trashed['extra'], now = new Date()): Trashed {
+  /** Keeps something just deleted for a day, so it can be brought back. `group`: see Trashed. */
+  trashItem(chatKey: string, kind: TrashKind, label: string, item: unknown, extra?: Trashed['extra'], now = new Date(), group?: number): Trashed {
+    const id = this.data.nextId++;
+    const t: Trashed = { id, chatKey, kind, at: now.toISOString(), label: label.slice(0, 80), item, ...(extra ? { extra } : {}), group: group ?? id };
+    this.data.trash = [...(this.data.trash ?? []), t];
+    // After adding: a slip shared with an older, expired deletion is still needed by this one.
     this.pruneTrash(now);
-    const t: Trashed = { id: this.data.nextId++, chatKey, kind, at: now.toISOString(), label: label.slice(0, 80), item, ...(extra ? { extra } : {}) };
-    this.data.trash = [...(this.data.trash ?? []), t].slice(-200);
     this.save();
     return t;
   }

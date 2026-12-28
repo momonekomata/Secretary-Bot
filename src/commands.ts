@@ -33,7 +33,7 @@ import { baht, billLine, budgetAlerts, cardBalances, cardInfos, cleanCardInfo, c
 import { cleanSubscription, dismissedText, dismissSubscription, monthSummary, nextCharge, setSubscription, subscriptionsText } from './insights';
 import { allFindings, insightsText } from './patterns';
 import { Commute, updateCommute } from './commute';
-import { binView, confirmCalendarDelete, undoIds, undoText } from './undo';
+import { binView, confirmCalendarDelete, undo, undoBoth, undoGroup, undoIds, undoReply } from './undo';
 import { formatReport, healthImport, importFromDrive } from './samsungexport';
 import type { LimitScope, Store } from './store';
 import { geocode } from './weather';
@@ -598,9 +598,11 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
         return { text: err ? `${err}\n\n${view}` : view };
       }
       case '/undo': {
-        // /undo lists what was deleted in the last day; /undo 12 (or 12,13: the Undo buttons) brings it back.
+        // /undo lists what was deleted in the last day; /undo 12 (or 12,13) brings it back, /undo g12 all of one reply's.
+        const group = undoGroup(arg);
+        if (group) return undoReply(store, chatKey, group, now);
         const ids = undoIds(arg);
-        return ids.length ? { text: undoText(store, chatKey, ids, now) } : binView(store, chatKey, now);
+        return ids.length ? undo(store, chatKey, ids, now, undoBoth(arg)) : binView(store, chatKey, now);
       }
       case '/insights':
         return { text: insightsText(allFindings(store, agent.health.db, chatKey, now, cfg.timezone)) };
@@ -1593,7 +1595,7 @@ export async function runCommand(text: string, ctx: CommandContext): Promise<Com
         if (!google) return needGoogle();
         // The buttons under a reply where the AI prepared deleting an event: /calendar delete|keep <code>.
         const [verb = '', code = ''] = arg.split(/\s+/);
-        if ((verb === 'delete' || verb === 'keep') && code) return { text: await confirmCalendarDelete(google, chatKey, code, verb === 'keep') };
+        if ((verb === 'delete' || verb === 'keep') && code) return { text: await confirmCalendarDelete(google, chatKey, code, verb === 'keep', now.getTime()) };
         const days = Math.min(31, Math.max(1, Number(arg) || 1));
         return { text: `${t(`📅 Next ${days} day(s):`, `📅 ${days} วันข้างหน้า:`)}\n${formatEvents(await google.events(now, new Date(now.getTime() + days * 864e5)), cfg.timezone)}` };
       }

@@ -902,11 +902,13 @@ Edit `data/.env` on the NAS, then restart the container. Only the first group is
 - **Deleting can be undone for a day.** When Runa deletes a memory, a food or drink entry, a transaction, a preference
   or a lesson, her reply has an **↩️ Undo** button. `/undo` lists everything deleted in the last 24 hours, with a
   button for each, and "undo that" in chat works too. A slip stays on the NAS until its transaction can no longer be
-  brought back.
+  brought back. If the payment seems to have been logged again since, undo asks
+  first, so it isn't counted twice.
 - **Calendar events are never deleted without your tap:** Runa prepares the deletion and shows **🗑️ Delete** and
-  **✖️ Keep it** buttons. From the app, the buttons come in Telegram.
-- **No endless retries:** if one of Runa's tools fails 3 times in a row while she answers (for example Google refusing
-  a request), she stops trying it and tells you what failed.
+  **✖️ Keep it** buttons, with the event's title and time from Google Calendar. The buttons work for 24 hours. From the
+  app, they come in Telegram.
+- **No endless retries:** if one of Runa's tools fails 3 times in a row on the same request while she answers (for
+  example Google refusing it), she stops trying and tells you what failed.
 - **Hermes's questions to the bot are shown in your chat** (unless Hermes asks quietly) and need `BOT_API_KEY`.
 - The GitHub repository is public, but it contains only code. Your `.env`, `data/` and Google files are never uploaded.
 
