@@ -341,6 +341,16 @@ export class Google {
     return { id: `${cal.id}::${e.id}`, calendar: cal.name, summary, start: startIso, end: endIso, link: e.htmlLink };
   }
 
+  /** One event as it is now, or null when it's already deleted. */
+  async event(id: string): Promise<CalendarEvent | null> {
+    const [cal, ev] = this.splitEventId(id);
+    const e = await this.api<{ status?: string; summary?: string; start?: { dateTime?: string; date?: string }; end?: { dateTime?: string; date?: string }; location?: string; htmlLink?: string }>(
+      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal)}/events/${encodeURIComponent(ev)}`,
+    );
+    if (e.status === 'cancelled') return null;
+    return { id, summary: e.summary ?? '(no title)', start: e.start?.dateTime ?? e.start?.date ?? '', end: e.end?.dateTime ?? e.end?.date ?? '', location: e.location, link: e.htmlLink };
+  }
+
   private splitEventId(id: string): [string, string] {
     const i = id.lastIndexOf('::');
     return i < 0 ? ['primary', id] : [id.slice(0, i), id.slice(i + 2)];
@@ -674,16 +684,17 @@ function decodeHtml(s: string): string {
 
 // --- formatting helpers shared by tools, commands and briefings ---
 
+/** When an event starts, for people: "Sun 8 Nov, 15:00", or the date for an all-day one. */
+export function eventWhen(e: CalendarEvent, timeZone: string): string {
+  if (!e.start.includes('T')) return `${e.start} ${t('(all day)', '(ทั้งวัน)')}`;
+  return new Date(e.start).toLocaleString(lang() === 'th' ? 'th-TH' : 'en-GB', { timeZone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
 export function formatEvents(events: CalendarEvent[], timeZone: string, withIds = false): string {
   if (!events.length) return t('No events.', 'ไม่มีนัดหมาย');
-  const locale = lang() === 'th' ? 'th-TH' : 'en-GB';
   return events
     .map((e) => {
-      const allDay = !e.start.includes('T');
-      const when = allDay
-        ? `${e.start} ${t('(all day)', '(ทั้งวัน)')}`
-        : new Date(e.start).toLocaleString(locale, { timeZone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-      return `• ${when}: ${e.summary}${e.location ? ` @ ${e.location}` : ''}${e.calendar ? ` [${e.calendar}]` : ''}${withIds && e.id ? ` (id: ${e.id})` : ''}`;
+      return `• ${eventWhen(e, timeZone)}: ${e.summary}${e.location ? ` @ ${e.location}` : ''}${e.calendar ? ` [${e.calendar}]` : ''}${withIds && e.id ? ` (id: ${e.id})` : ''}`;
     })
     .join('\n');
 }

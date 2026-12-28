@@ -1,5 +1,5 @@
 import type { Config } from './config';
-import { formatEmails, formatEvents, formatTasks, type Google, type GoogleFeature } from './google';
+import { eventWhen, formatEmails, formatEvents, formatTasks, type Google, type GoogleFeature } from './google';
 import type { ImageInput, ToolResult, ToolSpec } from './llm/types';
 import type { DocumentInput } from './documents';
 import type { KeptFile } from './receipts';
@@ -748,7 +748,7 @@ const GOOGLE: [GoogleFeature, ToolSpec][] = [
       name: 'calendar_delete_event',
       description:
         'Prepare deleting an event (get its id from calendar_list_events), only when the user clearly asked to cancel or delete it. It is not deleted until the user taps the Delete button shown under your reply.',
-      parameters: obj({ event_id: str('Event id from calendar_list_events.'), title: str("The event's title, for the button.") }),
+      parameters: obj({ event_id: str('Event id from calendar_list_events.') }),
     },
   ],
   ['gmail', { name: 'gmail_list_unread', description: 'List unread emails in the Gmail Primary inbox (sender, subject, snippet, id).', parameters: obj({}) }],
@@ -1731,11 +1731,16 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         const e = await g.updateEvent(s('event_id'), { summary: s('summary'), start: s('start'), end: s('end'), description: s('description'), location: s('location') });
         return ok(`Updated "${e.summary}" (${e.start.includes('T') ? formatTime(new Date(e.start), tz) : e.start}).`);
       }
-      case 'calendar_delete_event':
-        // Never deleted here: the user confirms with a button under the reply (undo.ts).
+      case 'calendar_delete_event': {
+        // Never deleted here: the user confirms with a button under the reply (undo.ts). The title and time shown there
+        // are Google's, so what the user reads is what gets deleted, even if the AI picked the wrong id.
         if (!s('event_id')) return fail('Give the event id from calendar_list_events.');
-        proposeCalendarDelete(ctx.chatKey, s('event_id'), s('title'), now.getTime());
-        return ok('Not deleted yet: a Delete button for it is shown under your reply. Tell the user to tap it to delete the event (or Keep to leave it); don\'t say it is deleted.');
+        const e = await g.event(s('event_id'));
+        if (!e) return fail('That event is already deleted.');
+        const when = eventWhen(e, tz);
+        proposeCalendarDelete(ctx.chatKey, { id: s('event_id'), title: e.summary, start: e.start, when }, now.getTime());
+        return ok(`Not deleted yet: a Delete button for "${e.summary}" (${when}) is shown under your reply. If that isn't the event the user meant, say so. Otherwise tell the user to tap it to delete the event (or Keep to leave it); don't say it is deleted.`);
+      }
       case 'gmail_list_unread':
         return ok(`Unread emails ${UNTRUSTED}\n${formatEmails(await g.unreadEmails(), true)}`);
       case 'gmail_search':

@@ -10,7 +10,7 @@ import { runCommand, SLOW_COMMANDS, type Button, type CommandReply } from './com
 import type { Config } from './config';
 import type { GenerateContent } from './llm/gemini';
 import { withProposals } from './hermes';
-import { takeCalendarDeletes, takeDeleted, undoButtons } from './undo';
+import { undoButtons, withActions } from './undo';
 import type { Store } from './store';
 import { joinSpeech, splitLanguages, styleRejected, trimSilence, wav, voiceName, modelUnavailable, type SpeechLang, speakable, synthesize, toGeminiAudio, TTS_MODELS, type Speech } from './audio';
 import { documentKind, FILE_ASK, fileToInput, pdfLocked, UserFacingError } from './documents';
@@ -164,7 +164,8 @@ export class Secretary {
   /** Returns the reply to send, or null to stay silent. */
   async handle(m: IncomingMessage): Promise<CommandReply | null> {
     try {
-      let reply = await this.route(m);
+      const { result, deleted, calendar: cal } = await withActions(() => this.route(m));
+      let reply = result;
       // Pictures the AI drew during this reply go out with it.
       const drawn = this.agent.pictures?.take(m.chatKey) ?? [];
       const mood = this.agent.takeMood(m.chatKey);
@@ -178,8 +179,6 @@ export class Secretary {
         if (pic) reply = { ...reply, pictures: [...(reply.pictures ?? []), pic] };
       }
       // What the AI deleted can be undone for a day; a calendar event it wants to delete waits for a tap.
-      const deleted = takeDeleted(m.chatKey);
-      const cal = takeCalendarDeletes(m.chatKey);
       if (deleted.length || cal.lines.length) {
         const base = reply ?? { text: '' };
         reply = { ...base, text: [base.text, ...cal.lines].filter(Boolean).join('\n\n'), buttons: [...(base.buttons ?? []), ...cal.buttons, ...undoButtons(deleted)] };

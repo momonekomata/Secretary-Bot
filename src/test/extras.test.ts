@@ -90,6 +90,8 @@ describe('Google: calendars, mail, drive, docs, sheets, contacts', () => {
   it('lists events from every visible calendar with ids, and edits and deletes them', async () => {
     const { google, calls } = fakeGoogle((method, url) => {
       if (url.includes('calendarList')) return { items: [{ id: 'me@x.com', summary: 'Me', primary: true }, { id: 'family#x@group.calendar.google.com', summary: 'Family' }, { id: 'h', summary: 'Hidden', hidden: true }] };
+      if (method === 'GET' && url.endsWith('/events/e9')) return { id: 'e9', status: 'confirmed', summary: 'Checkup', start: { date: '2026-11-09' }, end: { date: '2026-11-10' } };
+      if (method === 'GET' && url.endsWith('/events/gone')) return { id: 'gone', status: 'cancelled' };
       if (method === 'GET' && url.includes('me%40x.com/events')) return { items: [{ id: 'e2', summary: 'Dentist', start: { dateTime: '2026-11-08T15:00:00+07:00' }, end: { dateTime: '2026-11-08T16:00:00+07:00' } }] };
       if (method === 'GET' && url.includes('family')) return { items: [{ id: 'e1', summary: 'Dinner', start: { dateTime: '2026-11-08T09:00:00+07:00' }, end: { dateTime: '2026-11-08T10:00:00+07:00' } }] };
       if (method === 'PATCH') return { id: 'e2', summary: 'Dentist', start: { dateTime: '2026-11-08T17:00:00+07:00' }, end: { dateTime: '2026-11-08T18:00:00+07:00' } };
@@ -101,6 +103,8 @@ describe('Google: calendars, mail, drive, docs, sheets, contacts', () => {
       ['Dentist', 'Me', 'me@x.com::e2'],
     ]);
     await google.updateEvent('me@x.com::e2', { start: '2026-11-08T17:00:00+07:00', end: '2026-11-08T18:00:00+07:00', summary: '' });
+    expect(await google.event('me@x.com::e9')).toMatchObject({ id: 'me@x.com::e9', summary: 'Checkup', start: '2026-11-09' });
+    expect(await google.event('me@x.com::gone')).toBeNull(); // Google still returns a deleted event, as "cancelled"
     await google.deleteEvent('family#x@group.calendar.google.com::e1');
     expect(calls.find((c) => c.startsWith('PATCH'))).toBe(
       'PATCH https://www.googleapis.com/calendar/v3/calendars/me%40x.com/events/e2 {"start":{"dateTime":"2026-11-08T17:00:00+07:00"},"end":{"dateTime":"2026-11-08T18:00:00+07:00"}}',

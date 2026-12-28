@@ -1,5 +1,4 @@
 import type { Config, Effort } from './config';
-import { takeCalendarDeletes, takeDeleted } from './undo';
 import { dailyPoints, findHabits, routinesNote } from './patterns';
 import { FILE_ASK, type DocumentInput } from './documents';
 import type { KeptFile } from './receipts';
@@ -499,9 +498,6 @@ export class Agent {
     const tools: string[] = [];
     let toolMs = 0;
     const breaker = new ToolBreaker();
-    // Undo buttons and calendar confirmations belong to the reply being written: nothing left from earlier.
-    takeDeleted(chatKey);
-    takeCalendarDeletes(chatKey);
     const result = await this.provider().run({
       model: this.model,
       effort: this.effort,
@@ -513,13 +509,11 @@ export class Agent {
       note: this.contextNote(chatKey, input.userName),
       tools: this.tools,
       webTools: this.cfg.webTools,
-      runTool: async (name, args) => {
-        // Circuit breaker: a tool that keeps failing in this reply isn't run again (no loop of retries).
-        const stopped = breaker.blocked(name);
-        if (stopped) return stopped;
+      // Circuit breaker: a call that keeps failing in this reply isn't run again (no loop of retries).
+      runTool: (name, args) => breaker.run(name, args, async () => {
         const t0 = Date.now();
         try {
-          return breaker.record(name, await runTool(name, args, {
+          return await runTool(name, args, {
             chatKey,
             store: this.store,
             cfg: this.cfg,
@@ -536,13 +530,13 @@ export class Agent {
             botName: this.botName,
             hermes: this.hermes,
             aiCost: (bill) => this.costReport(bill),
-          }));
+          });
         } finally {
           const ms = Date.now() - t0;
           toolMs += ms;
           tools.push(`${name} ${(ms / 1000).toFixed(1)} s`);
         }
-      },
+      }),
       onUsage: (u) => {
         calls.push(u.via ?? u.model);
         this.recordUsage(u, kind);
@@ -649,25 +643,42 @@ export class Agent {
   }
 }
 
+/** One call: the tool and its input, whatever order the input's fields come in. */
+function callKey(name: string, args: unknown): string {
+  const sorted = (_: string, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
+  return `${name} ${JSON.stringify(args ?? {}, sorted)}`;
+}
+
 /**
- * Stops a reply from retrying a failing tool over and over: after MAX_SAME_FAILURES failures of one tool in a row (or
- * MAX_FAILURES failures of any tools in one reply), further calls aren't run and the AI is told to stop and say what
- * went wrong. The provider's step limit still caps everything else.
+ * Stops a reply from retrying a failing call over and over: after MAX_SAME_FAILURES failures in a row of one tool with
+ * the same input (or MAX_FAILURES failures of any tools in one reply), further calls aren't run and the AI is told to
+ * stop and say what went wrong. A corrected call (another input) still runs. The provider's step limit still caps
+ * everything else.
  */
 export const MAX_SAME_FAILURES = 3;
 export const MAX_FAILURES = 8;
 
 export class ToolBreaker {
-  private inARow = new Map<string, number>();
+  /** Failures in a row, by tool and then by call (see callKey). */
+  private inARow = new Map<string, Map<string, number>>();
   private total = 0;
   private lastError = new Map<string, string>();
+  private queue = new Map<string, Promise<unknown>>();
+
+  /** Runs `call` unless it's stopped. The same call made several times at once runs one after the other, so each counts. */
+  run(name: string, args: unknown, call: () => Promise<ToolResult>): Promise<ToolResult> {
+    const key = callKey(name, args);
+    const mine = (this.queue.get(key) ?? Promise.resolve()).then(async () => this.blocked(name, key) ?? this.record(name, key, await call()));
+    this.queue.set(key, mine.catch(() => undefined));
+    return mine;
+  }
 
   /** The answer for a call that shouldn't run, or null to run it. */
-  blocked(name: string): ToolResult | null {
-    const n = this.inARow.get(name) ?? 0;
+  private blocked(name: string, key: string): ToolResult | null {
+    const n = this.inARow.get(name)?.get(key) ?? 0;
     if (n >= MAX_SAME_FAILURES)
       return {
-        content: `Not run: ${name} has failed ${n} times in a row in this reply (last error: ${this.lastError.get(name) ?? 'unknown'}). Stop retrying it. Tell the user plainly what failed and what they can do; don't say it worked.`,
+        content: `Not run: ${name} has failed ${n} times in a row in this reply with this input (last error: ${this.lastError.get(key) ?? 'unknown'}). Stop retrying it. Tell the user plainly what failed and what they can do; don't say it worked.`,
         isError: true,
       };
     if (this.total >= MAX_FAILURES)
@@ -676,17 +687,20 @@ export class ToolBreaker {
   }
 
   /** Counts a result; the failure that trips the breaker says so. */
-  record(name: string, r: ToolResult): ToolResult {
+  private record(name: string, key: string, r: ToolResult): ToolResult {
     if (!r.isError) {
-      this.inARow.delete(name);
+      // The tool works, so earlier hiccups don't count; a call that was stopped stays stopped.
+      const counts = this.inARow.get(name);
+      for (const [k, n] of counts ?? []) if (n < MAX_SAME_FAILURES) counts!.delete(k);
       return r;
     }
-    const n = (this.inARow.get(name) ?? 0) + 1;
-    this.inARow.set(name, n);
+    const counts = this.inARow.get(name) ?? new Map<string, number>();
+    const n = (counts.get(key) ?? 0) + 1;
+    this.inARow.set(name, counts.set(key, n));
     this.total++;
-    this.lastError.set(name, r.content.slice(0, 200));
+    this.lastError.set(key, r.content.slice(0, 200));
     if (n === MAX_SAME_FAILURES)
-      return { ...r, content: `${r.content}\n(${name} has now failed ${n} times in a row: it won't be run again in this reply. Stop retrying and tell the user what failed.)` };
+      return { ...r, content: `${r.content}\n(${name} has now failed ${n} times in a row with this input: it won't be run again in this reply. Stop retrying and tell the user what failed.)` };
     return r;
   }
 }
