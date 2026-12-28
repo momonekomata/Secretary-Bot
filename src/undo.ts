@@ -1,9 +1,9 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 import type { Button } from './commands';
 import type { Google } from './google';
 import { t } from './i18n';
 import { findDuplicate, txnLine } from './money';
+import { collectActions, currentReply, type ReplyActions } from './replyactions';
 import type { Store, Trashed, TrashKind, Txn } from './store';
 
 /**
@@ -15,30 +15,17 @@ import type { Store, Trashed, TrashKind, Txn } from './store';
 
 const shorten = (s: string, n = 40) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-// --- what a reply deleted, for the buttons under it ---
-
-/** What was deleted, and the calendar deletions prepared (their codes), while one reply was written. */
-interface ReplyActions {
-  deleted: Trashed[];
-  codes: string[];
-}
-/**
- * The reply being written. It follows that reply's own calls, so another message in the same chat (a quick /help while
- * the AI is still writing) can't take its buttons.
- */
-const current = new AsyncLocalStorage<ReplyActions>();
-
-/** Runs `reply` and returns its result with what it deleted and the calendar deletions it prepared. */
-export async function withActions<T>(reply: () => Promise<T>): Promise<{ result: T; deleted: Trashed[]; calendar: CalendarAsk }> {
-  const actions: ReplyActions = { deleted: [], codes: [] };
-  const result = await current.run(actions, reply);
-  return { result, deleted: actions.deleted, calendar: calendarAsk(actions.codes) };
+/** Runs `reply` and returns its result with what goes out with it: pictures, mood, buttons (see replyactions.ts). */
+export async function withActions<T>(reply: () => Promise<T>): Promise<{ result: T; calendar: CalendarAsk } & Omit<ReplyActions, 'codes'>> {
+  const { result, actions } = await collectActions(reply);
+  const { codes, ...rest } = actions;
+  return { result, calendar: calendarAsk(codes), ...rest };
 }
 
 // --- deleting into the bin (the tools use these) ---
 
 function toBin(store: Store, chatKey: string, kind: TrashKind, label: string, item: unknown, extra: Trashed['extra'], now: Date): Trashed {
-  const actions = current.getStore();
+  const actions = currentReply();
   const x = store.trashItem(chatKey, kind, label, item, extra, now, actions?.deleted[0]?.group);
   actions?.deleted.push(x);
   return x;
@@ -227,7 +214,7 @@ export function proposeCalendarDelete(chatKey: string, event: EventToDelete, now
   for (const [code, p] of pending) if (now - p.at >= PENDING_MS) pending.delete(code);
   const code = randomBytes(4).toString('hex');
   pending.set(code, { ...event, chatKey, at: now });
-  current.getStore()?.codes.push(code);
+  currentReply()?.codes.push(code);
   return code;
 }
 

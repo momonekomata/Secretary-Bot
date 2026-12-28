@@ -22,6 +22,7 @@ import { costOf, modelInfo, type ProviderName, type Usage } from './models';
 import type { LimitScope, Settings, Store } from './store';
 import { formatTime, localDay } from './time';
 import { runTool, toolSpecs } from './tools';
+import { currentReply } from './replyactions';
 
 export type { ImageInput as IncomingImage };
 
@@ -201,15 +202,8 @@ export class Agent {
     this.tools = toolSpecs({ wanikani: !!cfg.wanikaniToken, google, maps: !!maps });
   }
 
-  /** The mood each chat's last reply was tagged with (taken by the channel, to send that mood's picture). */
-  private moods = new Map<string, string>();
-
-  /** The mood of the last reply in `chatKey`, once (then forgotten). */
-  takeMood(chatKey: string): string | null {
-    const m = this.moods.get(chatKey) ?? null;
-    this.moods.delete(chatKey);
-    return m;
-  }
+  /** The mood each chat last got a picture for (so "when the mood changes" sends one only on a change). */
+  readonly lastMood = new Map<string, string>();
 
   /** Pictures of the character (set once at start when a Gemini key exists). */
   pictures: Pictures | null = null;
@@ -549,8 +543,8 @@ export class Agent {
     // The mood tag (when mood pictures are set) is taken off before anyone sees or stores the reply.
     const tagged = splitMood(reply);
     reply = tagged.text;
-    if (tagged.mood) this.moods.set(chatKey, tagged.mood);
-    else this.moods.delete(chatKey); // never a mood left over from an earlier reply
+    const current = currentReply();
+    if (current) current.mood = tagged.mood; // for that mood's picture
     if (!reply) reply = t('Hmm, I got lost in thought there. Could you ask again?', 'อืม คิดเพลินจนหลุดไปเลย ช่วยถามอีกครั้งได้ไหม');
     // A listed total that doesn't add up gets a correction (stored too, so the wrong number isn't repeated).
     reply = await correctTotalsWithAi(reply, (instructions, data) => this.extract(instructions, data, 'check'));

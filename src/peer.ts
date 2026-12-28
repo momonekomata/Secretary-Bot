@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { t } from './i18n';
+import { withActions } from './undo';
 
 /**
  * The bot's own small API, so Hermes Agent (or another tool of the owner's) can talk to the bot, the other way
@@ -18,10 +19,6 @@ import { t } from './i18n';
 export interface PeerAgent {
   readonly botName: string;
   reply(input: { chatKey: string; text: string; kind?: string }): Promise<string>;
-  /** Hermes tasks the AI prepared during a reply; dropped here, because nobody is there to tap Send. */
-  hermes?: { take(chatKey: string): unknown[] } | null;
-  /** Pictures drawn during a reply; dropped too (the API answers with text only). */
-  pictures?: { take(chatKey: string): unknown[] } | null;
 }
 
 export interface PeerOptions {
@@ -94,13 +91,8 @@ export class PeerApi {
 
   private async ask(message: string, show: boolean): Promise<PeerResponse> {
     const { agent, chatKey } = this.opts;
-    let reply: string;
-    try {
-      reply = await agent.reply({ chatKey, text: `${ASK_NOTE}\n\n${message}`, kind: 'hermes-ask' });
-    } finally {
-      agent.hermes?.take(chatKey);
-      agent.pictures?.take(chatKey);
-    }
+    // The API answers with text only: pictures are dropped, and Hermes tasks too (nobody is there to tap Send).
+    const { result: reply } = await withActions(() => agent.reply({ chatKey, text: `${ASK_NOTE}\n\n${message}`, kind: 'hermes-ask' }));
     this.opts.log?.(`API: Hermes asked (${message.length} chars), replied ${reply.length} chars`);
     if (show) {
       await this.opts

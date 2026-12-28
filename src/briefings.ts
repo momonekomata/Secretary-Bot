@@ -2,6 +2,9 @@ import { gzipSync } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Agent } from './agent';
+import type { CommandReply } from './commands';
+import { finishReply } from './finishreply';
+import { withActions } from './undo';
 import type { Config } from './config';
 import { formatEmails, formatEvents, formatTasks } from './google';
 import { fetchNews, formatNews } from './news';
@@ -167,12 +170,14 @@ export class Briefings {
   }
 
   /** The daily quiz on lessons due (/quiz daily), as a chat turn so the user's answers are graded in context; null when none are due. */
-  async quiz(chatKey: string): Promise<string | null> {
+  async quiz(chatKey: string): Promise<CommandReply | null> {
     const lessons = this.store.lessons(chatKey);
     const due = dueLessons(lessons, localClock(this.now(), this.cfg.timezone).day);
     if (!due.length) return null;
     const prompt = quizPrompt(due, lessons);
-    return this.agent.reply({ chatKey, text: t('(daily quiz time)', '(ถึงเวลาทดสอบประจำวัน)'), fileText: `It's the user's daily quiz time (they set it with /quiz daily). Greet them in one short line, then start.\n\n${prompt}`, kind: 'quiz' });
+    const ask = () => this.agent.reply({ chatKey, text: t('(daily quiz time)', '(ถึงเวลาทดสอบประจำวัน)'), fileText: `It's the user's daily quiz time (they set it with /quiz daily). Greet them in one short line, then start.\n\n${prompt}`, kind: 'quiz' });
+    // A chat turn like any other: its pictures and buttons go out with it.
+    return finishReply(this.agent, this.store, chatKey, await withActions(async () => ({ text: await ask() })));
   }
 
   /** The bot's birthday message (from its character sheet), or null when today isn't its birthday. */

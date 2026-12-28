@@ -10,6 +10,7 @@ import { Store } from '../store';
 import { Telegram } from '../telegram';
 import { runTool, toolSpecs } from '../tools';
 import { NOW, testConfig } from './helpers';
+import { collectActions } from '../replyactions';
 
 const URL_ = 'http://hermes.test:8642';
 const KEY = 'test-key-0123456789abcdef';
@@ -114,13 +115,11 @@ describe('Hermes', () => {
 
   it('the AI only prepares a task: nothing reaches Hermes until the user taps Send', async () => {
     const { hermes, calls } = makeHermes([{ status: 'completed', output: 'ok' }]);
-    const r = await runTool('ask_hermes', { task: 'Check free disk space' }, { chatKey: 'telegram:1', store: new Store(null), cfg: testConfig(), google: null, hermes });
+    const { result: r, actions } = await collectActions(() => runTool('ask_hermes', { task: 'Check free disk space' }, { chatKey: 'telegram:1', store: new Store(null), cfg: testConfig(), google: null, hermes }));
     expect(r.isError).toBeFalsy();
     expect(r.content).toMatch(/nothing has run yet/);
     expect(calls).toEqual([]);
-    const [job] = hermes.take('telegram:1');
-    expect(job).toMatchObject({ id: 1, task: 'Check free disk space', state: 'proposed' });
-    expect(hermes.take('telegram:1')).toEqual([]);
+    expect(actions.hermes).toMatchObject([{ id: 1, task: 'Check free disk space', state: 'proposed' }]);
   });
 
   it('shows prepared tasks under the reply with Send and Cancel buttons', () => {
@@ -141,7 +140,6 @@ describe('Hermes', () => {
   it('sends a task with the key, then messages the answer and records it', async () => {
     const { hermes, sent, done, calls } = makeHermes([{ status: 'running', session_id: 's1' }, { status: 'completed', output: 'Disk is 12% full.', session_id: 's1' }]);
     const job = hermes.propose('telegram:1', 'Check free disk space')!;
-    hermes.take('telegram:1');
     expect(await hermes.start('telegram:1', job.id)).toMatch(/Sent to Hermes \(#1\)/);
     await settle(hermes);
     const start = calls[0];
@@ -281,10 +279,9 @@ describe('Hermes deep research mode', () => {
   it('the AI can prepare a deep research task: marked under the reply, and Hermes is told to use the skill', async () => {
     const report = `# Report\n${'Finding with a source. '.repeat(1000)}`; // longer than a normal answer's 12,000 limit
     const { hermes, sent, calls } = makeHermes([{ status: 'running', session_id: 's1' }, { status: 'completed', output: report, session_id: 's9' }]);
-    const r = await runTool('ask_hermes', { task: 'Research Thai EV subsidies; report in Thai', deep_research: true }, { chatKey: 'telegram:1', store: new Store(null), cfg: testConfig(), google: null, hermes });
+    const { result: r, actions } = await collectActions(() => runTool('ask_hermes', { task: 'Research Thai EV subsidies; report in Thai', deep_research: true }, { chatKey: 'telegram:1', store: new Store(null), cfg: testConfig(), google: null, hermes }));
     expect(r.content).toMatch(/Prepared deep research Hermes task #1/);
-    const jobs = hermes.take('telegram:1');
-    expect(withProposals({ text: 'Ready.' }, jobs).text).toContain('🔬 Deep research for Hermes (#1): Research Thai EV subsidies; report in Thai');
+    expect(withProposals({ text: 'Ready.' }, actions.hermes).text).toContain('🔬 Deep research for Hermes (#1): Research Thai EV subsidies; report in Thai');
     expect(await hermes.start('telegram:1', 1)).toMatch(/^🔬 Deep research sent to Hermes \(#1\).*\n.*up to 24 hours/);
     await settle(hermes);
     const body = calls[0].body as { input: string; session_id?: string };

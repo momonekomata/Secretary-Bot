@@ -1,6 +1,7 @@
 import { BudgetExceeded } from './agent';
 import { archiveUsage, type Briefings } from './briefings';
 import type { Channels } from './channel';
+import type { CommandReply } from './commands';
 import type { Config } from './config';
 import { existsSync } from 'node:fs';
 import { importHealthConnect } from './healthconnect';
@@ -88,11 +89,13 @@ export class Scheduler {
     this.jobs = this.buildJobs();
   }
 
-  private async broadcast(make: (chatKey: string) => Promise<string | null>) {
+  private async broadcast(make: (chatKey: string) => Promise<string | CommandReply | null>) {
     for (const chat of this.cfg.notifyChats) {
       try {
-        const text = await make(chat);
-        if (text) await this.channels.send(chat, text);
+        const made = await make(chat);
+        if (!made) continue;
+        if (typeof made === 'string') await this.channels.send(chat, made);
+        else await this.channels.sendReply(chat, made);
       } catch (e) {
         const msg = e instanceof BudgetExceeded ? e.message : t(`Scheduled message failed: ${(e as Error).message}`, `ส่งข้อความตามเวลาไม่สำเร็จ: ${(e as Error).message}`);
         this.log(`Job for ${chat} failed:`, (e as Error).message);

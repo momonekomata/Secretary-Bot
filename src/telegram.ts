@@ -200,7 +200,7 @@ export class Telegram implements Channel {
     });
   }
 
-  private async sendReply(chatId: string, reply: CommandReply) {
+  async sendReply(chatId: string, reply: CommandReply) {
     if (reply.pictures?.length) {
       // A short text goes on the picture as its caption; a long one is sent first. Buttons go under the last picture.
       const short = reply.text.length <= 1000 && reply.pictures.length === 1;
